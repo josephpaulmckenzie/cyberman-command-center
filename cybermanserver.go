@@ -1,0 +1,225 @@
+package main
+
+// CybermanServer integration (v1.7.0): Command Center proxies the
+// iPhone 7 server's status/files API. Allowlisted paths only, size
+// caps, sanitized filenames — never an arbitrary URL fetch. The
+// server itself stays independent on the iPhone (always-on box);
+// this is controls in one pane, not a merge of the server onto the Mac.
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const (
+	serverOfflineMsg = "CybermanServer unreachable — check the iPhone is plugged in and on Wi-Fi; after a reboot it needs re-jailbreak (open Dopamine, tap Jailbreak) before the dashboard returns."
+	serverJSONCap    = 1 << 20
+	serverThumbCap   = 10 << 20
+	serverFileCap    = 100 << 20 // matches CybermanServer upload cap
+)
+
+func (s *server) serverBase() (string, error) {
+	st := s.settings.get()
+	host := strings.TrimSpace(st.ServerHost)
+	if host == "" || strings.ContainsAny(host, "/\\ \t") || strings.Contains(host, "://") {
+		return "", fmt.Errorf("CybermanServer IP not set — add it in Settings")
+	}
+	port := st.ServerPort
+	if port <= 0 || port > 65535 {
+		port = 8000
+	}
+	return fmt.Sprintf("http://%s:%d", host, port), nil
+}
+
+// serverGetJSON fetches one of the two allowlisted JSON endpoints.
+func (s *server) serverGetJSON(p string) (map[string]any, error) {
+	if p != "/api/status" && p != "/api/files" {
+		return nil, fmt.Errorf("path not allowed")
+	}
+	base, err := s.serverBase()
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{Timeout: 4 * time.Second}
+	resp, err := client.Get(base + p)
+	if err != nil {
+		return nil, fmt.Errorf("%s", serverOfflineMsg)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("CybermanServer returned %d for %s", resp.StatusCode, p)
+	}
+	var data map[string]any
+	if err := json.NewDecoder(io.LimitReader(resp.Body, serverJSONCap)).Decode(&data); err != nil {
+		return nil, fmt.Errorf("CybermanServer sent unreadable JSON")
+	}
+	return data, nil
+}
+
+func (s *server) serverSection() section {
+	data, err := s.serverGetJSON("/api/status")
+	if err != nil {
+		return section{Connected: false, Reason: err.Error()}
+	}
+	return section{Connected: true, Data: data}
+}
+
+func (s *server) handleServerStatus(w http.ResponseWriter, r *http.Request) {
+	sec := s.serverSection()
+	writeJSON(w, 200, map[string]any{"ok": sec.Connected, "server": sec})
+}
+
+func (s *server) handleServerFiles(w http.ResponseWriter, r *http.Request) {
+	data, err := s.serverGetJSON("/api/files")
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error(), "files": []any{}})
+		return
+	}
+	files, _ := data["files"].([]any)
+	if files == nil {
+		files = []any{}
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "files": files})
+}
+
+// sanitizeServerFilename: plain visible basename only, mirroring the
+// server's own rules. Returns "" when unacceptable.
+func sanitizeServerFilename(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 200 || strings.ContainsAny(name, "/\\\x00") ||
+		strings.HasPrefix(name, ".") || name == "." || name == ".." {
+		return ""
+	}
+	if path.Base(name) != name || filepath.Base(name) != name {
+		return ""
+	}
+	return name
+}
+
+func isImageName(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".jpg", ".jpeg", ".png", ".gif", ".webp":
+		return true
+	}
+	return false
+}
+
+// handleServerDownload proxies GET /files/<name>; ?thumb=1 serves
+// images inline with a smaller cap for snapshot thumbnails.
+func (s *server) handleServerDownload(w http.ResponseWriter, r *http.Request) {
+	name := sanitizeServerFilename(r.URL.Query().Get("name"))
+	if name == "" {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "bad file name"})
+		return
+	}
+	thumb := r.URL.Query().Get("thumb") == "1"
+	if thumb && !isImageName(name) {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "thumbnails are images only"})
+		return
+	}
+	base, err := s.serverBase()
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Get(base + "/files/" + url.PathEscape(name))
+	if err != nil {
+		writeJSON(w, 502, map[string]any{"ok": false, "error": serverOfflineMsg})
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		writeJSON(w, resp.StatusCode, map[string]any{"ok": false, "error": fmt.Sprintf("CybermanServer returned %d", resp.StatusCode)})
+		return
+	}
+	capBytes := int64(serverFileCap)
+	if thumb {
+		capBytes = serverThumbCap
+	}
+	if resp.ContentLength > capBytes {
+		writeJSON(w, 413, map[string]any{"ok": false, "error": "file too large to proxy"})
+		return
+	}
+	ctype := mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
+	if ctype == "" {
+		ctype = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", ctype)
+	disposition := "attachment"
+	if thumb {
+		disposition = "inline"
+	}
+	w.Header().Set("Content-Disposition", fmt.Sprintf("%s; filename*=UTF-8''%s", disposition, url.PathEscape(name)))
+	w.WriteHeader(200)
+	_, _ = io.Copy(w, io.LimitReader(resp.Body, capBytes))
+}
+
+// handleServerUpload accepts one multipart file (field "file", capped)
+// and forwards it to CybermanServer /files/upload.
+func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]any{"ok": false, "error": "POST only"})
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, serverFileCap+(1<<20))
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "no file uploaded (100 MB max)"})
+		return
+	}
+	defer file.Close()
+	name := sanitizeServerFilename(filepath.Base(header.Filename))
+	if name == "" {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "bad file name"})
+		return
+	}
+	content, err := io.ReadAll(io.LimitReader(file, serverFileCap+1))
+	if err != nil || int64(len(content)) > serverFileCap {
+		writeJSON(w, 413, map[string]any{"ok": false, "error": "file too large (100 MB max)"})
+		return
+	}
+	base, err := s.serverBase()
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, err := mw.CreateFormFile("file", name)
+	if err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	_, _ = part.Write(content)
+	_ = mw.Close()
+	client := &http.Client{Timeout: 60 * time.Second}
+	req, err := http.NewRequest(http.MethodPost, base+"/files/upload", &body)
+	if err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := client.Do(req)
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": serverOfflineMsg})
+		return
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, serverJSONCap))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": fmt.Sprintf("CybermanServer upload returned %d", resp.StatusCode)})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "name": name, "size": len(content)})
+}

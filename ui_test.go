@@ -22,7 +22,7 @@ func TestPhotoButtonsChooseCamera(t *testing.T) {
 	}
 }
 
-// v1.6.1 dashboard layout (strict 3-column equal grid, mockup rows) matching Joseph's mockup: sidebar nav with
+// v1.7.0 dashboard layout (strict 3-column equal grid, mockup rows) matching Joseph's mockup: sidebar nav with
 // anchors, top bar, status strip, card grid, activity + system cards.
 func TestDashboardLayoutV160(t *testing.T) {
 	for _, want := range []string{
@@ -31,7 +31,7 @@ func TestDashboardLayoutV160(t *testing.T) {
 		`href="#card-lights"`, `href="#card-music"`, `href="#card-texts"`,
 		`href="#card-clipboard"`, `href="#card-spark"`, `href="#card-mac"`,
 		`href="#card-settings"`,
-		`Connected Services`, `Command Center <span id="ccVer">v1.6.1</span>`,
+		`Connected Services`, `Command Center <span id="ccVer">v1.7.0</span>`,
 		`CYBERMAN`, `COMMAND CENTER`,
 		`Phone · Watch · Lights · Cameras · Mac — One Place`,
 		`id="sysPill"`, `SYSTEM ONLINE`, `id="clock"`,

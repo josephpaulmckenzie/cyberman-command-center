@@ -1,6 +1,6 @@
 package main
 
-// Command Center web UI v1.6.1: strict 3-column equal grid matching
+// Command Center web UI v1.7.0: strict 3-column equal grid matching
 // Joseph's mockup — rows [Phone|Phone Security Camera|Mac Camera]
 // [Music|Lights|Texts] [Clipboard|Spark|Mac Agent]
 // [Settings|Live Activity|System Status], slim sidebar with scenic
@@ -57,7 +57,7 @@ svg.ic.fill{fill:currentColor;stroke:none}
 .ok{color:var(--teal)}.good{color:var(--green)}.bad{color:#ff9d7a}.warn{color:var(--amber)}.muted{color:var(--muted)}
 main{flex:1;min-width:0;padding:12px 14px 20px;max-width:1500px;margin:0 auto;width:100%}
 /* status strip */
-.strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:13px}
+.strip{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:13px}
 .strip .scard{display:flex;align-items:center;gap:10px;background:linear-gradient(165deg,rgba(44,232,213,.05),transparent 55%),linear-gradient(165deg,var(--card),var(--card2));border:1px solid var(--edge);border-radius:14px;padding:10px 14px;min-width:0;box-shadow:0 6px 18px rgba(0,0,0,.3)}
 .strip .scard>svg.ic{width:24px;height:24px;color:var(--teal)}
 .strip .t{font-weight:650;font-size:15.5px;white-space:nowrap}
@@ -78,6 +78,15 @@ main{flex:1;min-width:0;padding:12px 14px 20px;max-width:1500px;margin:0 auto;wi
 .grid3>.card .note{margin-top:auto;padding-top:8px}
 @media(max-width:1100px){.grid3{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:720px){.grid3{grid-template-columns:minmax(0,1fr)}}
+.serverrow{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px;margin-top:12px;align-items:stretch}
+.serverrow>.card{display:flex;flex-direction:column}
+.serverrow>.card .note{margin-top:auto;padding-top:8px}
+@media(max-width:1100px){.serverrow{grid-template-columns:minmax(0,1fr)}}
+.filelist{max-height:300px;overflow:auto;margin-top:8px}
+.filerow{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid rgba(44,232,213,.08)}
+.filerow img{width:64px;height:48px;object-fit:cover;border-radius:8px;border:1px solid var(--edge)}
+.filerow .fname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.filerow .fmeta{color:var(--muted);font-size:12.5px;white-space:nowrap}
 .card{background:linear-gradient(165deg,rgba(44,232,213,.035),transparent 45%),linear-gradient(165deg,var(--card),var(--card2));border:1px solid var(--edge);border-radius:14px;padding:12px 14px;box-shadow:0 10px 28px rgba(0,0,0,.38);min-width:0;scroll-margin-top:100px}
 .card.cam{border-color:rgba(44,232,213,.38)}
 .card h2{margin:0 0 10px;font-size:13.5px;letter-spacing:2.2px;color:var(--silver);display:flex;align-items:center;gap:9px;font-weight:700}
@@ -96,7 +105,7 @@ button:disabled{opacity:.38;cursor:not-allowed}
 button.danger{color:#ffb3aa;border-color:rgba(255,107,94,.65);background:linear-gradient(180deg,rgba(255,107,94,.17),rgba(255,107,94,.05))}
 button.wide{width:calc(100% - 6px)}
 .btnrow{display:flex;flex-wrap:wrap}
-.btnrow button{flex:1}
+.btnrow button{flex:1}.btnrow a.save{flex:1;justify-content:center;margin:3px}
 input{background:#08111b;color:var(--silver);border:1px solid var(--edge);border-radius:10px;padding:8px 11px;width:100%;margin:4px 0;font-size:14px}
 input:focus{outline:none;border-color:var(--teal);box-shadow:0 0 0 3px rgba(44,232,213,.18)}
 label.fl{display:block;color:var(--muted);font-size:12px;letter-spacing:.6px;margin:7px 0 1px}
@@ -194,7 +203,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
 .gauge .num{font-size:16px;font-weight:700;line-height:1.1}
 .gauge .sub{font-size:12px;color:var(--muted);margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:1280px){.tagline{display:none}}
-@media(max-width:1020px){.strip{grid-template-columns:repeat(2,minmax(0,1fr))}.strip .scard{padding:9px 12px}}
+@media(max-width:1020px){.strip{grid-template-columns:repeat(3,minmax(0,1fr))}.strip .scard{padding:9px 12px}}
 @media(max-width:820px){.sidebar{display:none}main{padding:12px}}
 @media(max-width:560px){.strip{grid-template-columns:minmax(0,1fr)}}
 </style></head><body>
@@ -242,7 +251,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <span class="syspill off" id="sysPill"><span class="dot"></span><span id="sysPillTxt">CHECKING…</span></span>
   <span class="clock" id="clock"></span>
   <button class="iconbtn" title="Settings" onclick="goCard('card-settings')"><svg class="ic"><use href="#i-gear"/></svg></button>
-  <button class="iconbtn" title="About: Command Center v1.6.1 — localhost only, never port-forward" onclick="alert('Cyberman Command Center v1.6.1\nLocalhost only (127.0.0.1:8771). Never port-forward it, the phone API (8770), or CybermanServer (8000).')"><svg class="ic"><use href="#i-info"/></svg></button>
+  <button class="iconbtn" title="About: Command Center v1.7.0 — localhost only, never port-forward" onclick="alert('Cyberman Command Center v1.7.0\nLocalhost only (127.0.0.1:8771). Never port-forward it, the phone API (8770), or CybermanServer (8000).')"><svg class="ic"><use href="#i-info"/></svg></button>
  </div>
 </header>
 <div class="layout">
@@ -257,6 +266,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <a href="#card-clipboard" data-nav="card-clipboard"><svg class="ic"><use href="#i-clip"/></svg>Clipboard</a>
   <a href="#card-spark" data-nav="card-spark"><svg class="ic"><use href="#i-bolt"/></svg>Spark</a>
   <a href="#card-mac" data-nav="card-mac"><svg class="ic"><use href="#i-laptop"/></svg>Mac Agent</a>
+  <a href="#card-server" data-nav="card-server"><svg class="ic"><use href="#i-server"/></svg>Server</a>
   <div class="sep"></div>
   <a href="#card-settings" data-nav="card-settings"><svg class="ic"><use href="#i-gear"/></svg>Settings</a>
  </nav>
@@ -264,12 +274,13 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <svg viewBox="0 0 212 130" preserveAspectRatio="none"><path d="M0 130 40 62 78 96 118 44 160 88 212 52v78z" fill="#0a2236"/><path d="M0 130 26 92l14 20 12-26 18 34 16-22 20 32zM120 130l18-30 14 18 16-28 18 30 14-16 12 26z" fill="#04101c"/></svg>
  </div>
  <div class="services">
-  <div class="ver">Command Center <span id="ccVer">v1.6.1</span></div>
+  <div class="ver">Command Center <span id="ccVer">v1.7.0</span></div>
   <div class="svc"><span class="dot" id="svcDotAll"></span>Connected Services</div>
   <div class="svc">Phone<span class="st" id="svcPhone">—</span></div>
   <div class="svc">Lights<span class="st" id="svcLights">—</span></div>
   <div class="svc">Cameras<span class="st" id="svcCameras">—</span></div>
   <div class="svc">Mac Agent<span class="st" id="svcMac">—</span></div>
+  <div class="svc">Server<span class="st" id="svcServer">—</span></div>
  </div>
 </aside>
 <main id="dashboard">
@@ -278,6 +289,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <div class="scard"><svg class="ic"><use href="#i-watch"/></svg><div><div class="t">Watch</div><div class="s off" id="stripWatch"><span class="dot"></span>Checking…</div></div><div class="right">Mercury</div></div>
   <div class="scard"><svg class="ic"><use href="#i-bulb"/></svg><div><div class="t">Lights</div><div class="s off" id="stripLights"><span class="dot"></span>Checking…</div></div><div class="right" id="stripLightsPct"></div></div>
   <div class="scard"><svg class="ic"><use href="#i-laptop"/></svg><div><div class="t">Mac Agent</div><div class="s off" id="stripMac"><span class="dot"></span>Checking…</div></div><div class="right" id="stripMacHost"></div></div>
+  <div class="scard"><svg class="ic"><use href="#i-server"/></svg><div><div class="t">Server</div><div class="s off" id="stripServer"><span class="dot"></span>Checking…</div></div><div class="right" id="stripServerBatt"></div></div>
  </div>
 <div class="grid3">
  <div class="card" id="card-phone"><h2><svg class="ic"><use href="#i-phone"/></svg>PHONE<span class="sp"></span><span id="phonePill"></span></h2>
@@ -424,6 +436,24 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   </div>
   <div class="kv" id="systemKv"><b>Status</b><span class="muted">Checking…</span></div></div>
 </div>
+<div class="serverrow">
+ <div class="card" id="card-server"><h2><svg class="ic"><use href="#i-server"/></svg>CYBERMANSERVER<span class="sp"></span><span id="serverPill"></span></h2>
+  <div class="kv" id="serverKv"><b>Status</b><span class="muted">Checking…</span></div>
+  <div class="btnrow" style="margin-top:12px">
+   <a class="save" id="serverDashLink" href="#" target="_blank" rel="noopener">Open dashboard</a>
+   <a class="save" id="serverLightsLink" href="#" target="_blank" rel="noopener">Open lights</a>
+   <button onclick="refreshServer()">Refresh</button>
+  </div>
+  <div class="note">CybermanServer lives on the iPhone 7 — always-on even when this Mac sleeps. This card just controls it from here.</div></div>
+ <div class="card" id="card-serverfiles"><h2><svg class="ic"><use href="#i-clip"/></svg>SERVER FILES<span class="sp"></span><button onclick="loadServerFiles()">Refresh</button></h2>
+  <div id="serverFiles" class="muted">Loading…</div>
+  <div class="btnrow" style="margin-top:12px">
+   <input type="file" id="serverUploadFile" style="flex:1;min-width:0">
+   <button onclick="uploadServerFile()">Upload</button>
+  </div>
+  <div id="serverUploadMsg" class="muted"></div>
+  <div class="note">Snapshots and uploads hosted on CybermanServer (100 MB max per file).</div></div>
+</div>
 </main>
 </div>
 <script>
@@ -483,12 +513,12 @@ async function refresh(){
  const mc=s.macCamera||{};
  const lightsD=s.lights.connected?(s.lights.data||{}):null;
  /* aggregate pill + strip + services */
- const onlineCount=[s.phone.connected,s.lights.connected,s.mac.connected].filter(Boolean).length;
+ const onlineCount=[s.phone.connected,s.lights.connected,s.mac.connected,!!(s.server&&s.server.connected)].filter(Boolean).length;
  const pill=$('sysPill');
  if(s.phone.connected&&onlineCount>=2){pill.className='syspill';$('sysPillTxt').textContent='SYSTEM ONLINE'}
  else if(onlineCount>=1){pill.className='syspill partial';$('sysPillTxt').textContent='PARTIALLY ONLINE'}
  else{pill.className='syspill off';$('sysPillTxt').textContent='SYSTEM OFFLINE'}
- $('svcDotAll').className='dot '+(onlineCount===3?'on':onlineCount>0?'warn':'');
+ $('svcDotAll').className='dot '+(onlineCount===4?'on':onlineCount>0?'warn':'');
  strip('stripPhone',s.phone.connected?'on':'off',s.phone.connected?'Connected':'Not Connected');
  $('stripPhoneBatt').innerHTML=batt.percent!=null?('<span class="batt"><i style="width:'+Math.max(4,Math.min(100,batt.percent)*0.26)+'px"></i></span> '+batt.percent+'%'):'';
  const bridge=!!(phoneD&&phoneD.bridgeRunning),notif=!!(phoneD&&phoneD.notificationAccess);
@@ -503,6 +533,7 @@ async function refresh(){
  svc('svcLights',s.lights.connected,false);
  svc('svcCameras',!!((pc&&pc.sessionRunning)||mc.running),!!((pc&&pc.armed)||mc.armed));
  svc('svcMac',s.mac.connected,false);
+ renderServer(s);
  transition('phone',s.phone.connected,'phone','Phone connected'+(s.settings&&s.settings.phoneHost?' ('+s.settings.phoneHost+')':''),'Phone disconnected');
  transition('lights',s.lights.connected,'lights','Lights connected','Lights disconnected');
  transition('mac',s.mac.connected,'mac','Mac Agent connected','Mac Agent disconnected');
@@ -564,7 +595,7 @@ async function refresh(){
   ['IP (Mac)',sys.macIp?esc(sys.macIp):'—'],
   ['Mac uptime',fmtUptime(sys.uptimeSeconds)],
   ['CybermanWatch',phoneD&&phoneD.version?('v'+phoneD.version):'—'],
-  ['Command Center','v'+(sys.version||'1.6.1')],
+  ['Command Center','v'+(sys.version||'1.7.0')],
   ['CybermanMac',s.mac.connected?('connected'+(s.mac.data&&s.mac.data.version?' v'+s.mac.data.version:'')):'<span class="warn">Not Connected</span>']]);
  /* settings prefill (never tokens) */
  if(s.settings){
@@ -593,6 +624,63 @@ async function setMacClip(){log(await j('/api/ui/mac/clipboard',{method:'POST',h
 function sendPhoneClip(){act('/api/clipboard',{text:$('clipText').value})}
 async function saveSettings(){const r=await j('/api/ui/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phoneHost:$('phoneHost').value,phoneToken:$('phoneToken').value,macHost:$('macHost').value,macToken:$('macToken').value,serverHost:$('serverHost').value,macCameraDevice:parseInt($('macCameraDevice').value||'0',10)||0})});$('setMsg').textContent=r.ok?'Saved.':'Error: '+r.error;if(r.ok)addActivity('settings','Settings saved');$('phoneToken').value='';$('macToken').value='';refresh()}
 function reconnectMac(){addActivity('mac','Mac Agent reconnect check');refresh()}
+
+/* CybermanServer (iPhone 7) */
+function fmtBytes(n){if(n==null)return '—';if(n<1024)return n+' B';if(n<1048576)return (n/1024).toFixed(1)+' KB';if(n<1073741824)return (n/1048576).toFixed(1)+' MB';return (n/1073741824).toFixed(2)+' GB'}
+function renderServer(s){
+ const sec=s.server||{connected:false,reason:'unknown'};
+ const d=sec.connected?(sec.data||{}):null;
+ const batt=d&&d.battery?d.battery:{};
+ strip('stripServer',sec.connected?'on':'off',sec.connected?'Connected':'Not Connected');
+ $('stripServerBatt').textContent=batt.percent!=null?batt.percent+'%':'';
+ svc('svcServer',sec.connected,false);
+ transition('server',sec.connected,'sys','CybermanServer connected','CybermanServer unreachable');
+ $('serverPill').innerHTML=sec.connected?'<span class="pillok">Connected</span>':'<span class="pilloff">Not connected</span>';
+ const host=s.settings&&s.settings.serverHost?s.settings.serverHost:'';
+ const port=s.settings&&s.settings.serverPort?s.settings.serverPort:8000;
+ if(host){$('serverDashLink').href='http://'+host+':'+port+'/';$('serverLightsLink').href='http://'+host+':'+port+'/lights/'}
+ if(sec.connected&&d){
+  const st=d.storage||{};
+  $('serverKv').innerHTML=kv([
+   ['Battery',batt.percent!=null?batt.percent+'% · '+esc(batt.text||''):'—'],
+   ['Uptime',esc(d.uptimeText||fmtUptime(d.uptimeSeconds))],
+   ['Storage',esc(st.text||'—')],
+   ['Load',Array.isArray(d.load)?d.load.map(x=>Number(x).toFixed(2)).join(' '):'—'],
+   ['Address',esc((d.address||host)+':'+(d.port||port))],
+   ['Version','CybermanServer v'+esc(d.version!=null?d.version:'?')+' · '+esc(d.system||'')+' · Python '+esc(d.python||'')]])+details(d);
+ }else{
+  $('serverKv').innerHTML=kv([['Status','<span class="bad">Not connected</span>'],['Reason',esc(sec.reason||'unreachable')]]);
+ }
+}
+async function refreshServer(){await refresh();loadServerFiles()}
+async function loadServerFiles(){
+ const el=$('serverFiles');
+ try{
+  const r=await j('/api/ui/server/files');
+  if(!r.ok){el.innerHTML='<span class="bad">Not connected</span> — '+esc(r.error||'unreachable');return}
+  if(!r.files.length){el.innerHTML='<div class="muted">No files hosted yet.</div>';return}
+  el.innerHTML='<div class="filelist">'+r.files.map(f=>{
+   const img=/\.(jpe?g|png|gif|webp)$/i.test(f.name);
+   const when=f.modified?new Date(f.modified*1000).toLocaleString():'';
+   return '<div class="filerow">'+(img?'<img alt="" loading="lazy" src="/api/ui/server/download?thumb=1&name='+encodeURIComponent(f.name)+'">':'')+
+    '<span class="fname" title="'+esc(f.name)+'">'+esc(f.name)+'</span>'+
+    '<span class="fmeta">'+fmtBytes(f.size)+(when?' · '+esc(when):'')+'</span>'+
+    '<a class="save" href="/api/ui/server/download?name='+encodeURIComponent(f.name)+'">Download</a></div>';
+  }).join('')+'</div>';
+ }catch(e){el.innerHTML='<span class="bad">Not connected</span> — CybermanServer unreachable.'}
+}
+async function uploadServerFile(){
+ const inp=$('serverUploadFile');
+ if(!inp.files||!inp.files.length){$('serverUploadMsg').textContent='Pick a file first.';return}
+ const fd=new FormData();fd.append('file',inp.files[0]);
+ $('serverUploadMsg').textContent='Uploading '+inp.files[0].name+'…';
+ try{
+  const r=await j('/api/ui/server/upload',{method:'POST',body:fd});
+  $('serverUploadMsg').textContent=r.ok?('Uploaded '+r.name+' ('+fmtBytes(r.size)+').'):('Error: '+(r.error||'upload failed'));
+  if(r.ok){addActivity('sys','Uploaded '+r.name+' to CybermanServer');inp.value='';loadServerFiles()}
+ }catch(e){$('serverUploadMsg').textContent='Error: upload failed — CybermanServer unreachable.'}
+}
+loadServerFiles();
 /* cameras */
 function camStatusText(c){if(!c)return 'unknown';let t=c.armed?'ARMED':'Off';const armedF=c.armedFacing||(c.armedFront?'front':'rear');const liveF=c.liveFacing||(c.liveFront?'front':'rear');if(c.armed)t+=' · '+armedF;if(c.live)t+=' · live '+liveF;if(c.motionPaused)t+=' · motion paused (viewing other camera)';if(!c.armed&&!c.live)t+=' · '+(c.front?'front':'rear');t+=' · alerts '+(c.alertCount||0);if(c.lastMotionAtMs)t+=' · last motion '+new Date(c.lastMotionAtMs).toLocaleTimeString();if(c.lastError)t+=' · ⚠ '+c.lastError;if(c.lastAlertNote)t+=' · '+c.lastAlertNote;return t}
 function hstat(id,armed,live,alerts){

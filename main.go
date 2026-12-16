@@ -113,7 +113,7 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 			mac = section{Connected: false, Reason: friendlyErr(err)}
 		}
 	}
-	writeJSON(w, 200, map[string]any{"phone": phone, "mac": mac, "lights": lights, "settings": st.publicView(), "macCamera": s.macCam.status(), "system": collectSystemStatus()})
+	writeJSON(w, 200, map[string]any{"phone": phone, "mac": mac, "lights": lights, "settings": st.publicView(), "macCamera": s.macCam.status(), "system": collectSystemStatus(), "server": s.serverSection()})
 }
 
 // Allowlisted phone-API proxy: Command Center can drive every spec'd
@@ -245,6 +245,10 @@ func main() {
 	mux.HandleFunc("/api/ui/maccamera/preview", s.handleMacCameraPreview)
 	mux.HandleFunc("/api/ui/maccamera/frame", s.handleMacCameraFrame)
 	mux.HandleFunc("/api/ui/maccamera/snapshot", s.handleMacCameraSnapshot)
+	mux.HandleFunc("/api/ui/server/status", s.handleServerStatus)
+	mux.HandleFunc("/api/ui/server/files", s.handleServerFiles)
+	mux.HandleFunc("/api/ui/server/download", s.handleServerDownload)
+	mux.HandleFunc("/api/ui/server/upload", s.handleServerUpload)
 	mux.HandleFunc("/api/ui/lyrics", s.handleLyrics)
 	mux.HandleFunc("/api/ui/artwork", s.handleArtwork)
 
