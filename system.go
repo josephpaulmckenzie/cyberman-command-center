@@ -1,6 +1,6 @@
 package main
 
-// Real Mac system status for the v1.4 dashboard (CPU/RAM/disk/uptime/
+// Real Mac system status for the v1.5 dashboard (CPU/RAM/disk/uptime/
 // LAN IP/Wi-Fi). Stdlib only: on darwin it shells out to top/vm_stat/
 // sysctl/df/networksetup with short timeouts and parses their output;
 // anywhere else (or on any failure) fields stay absent and the UI
@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const ccVersion = "1.4.0"
+const ccVersion = "1.5.0"
 
 type systemStatus struct {
 	Version       string  `json:"version"`

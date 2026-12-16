@@ -22,16 +22,16 @@ func TestPhotoButtonsChooseCamera(t *testing.T) {
 	}
 }
 
-// v1.4 dashboard layout matching Joseph's mockup: sidebar nav with
+// v1.5 dashboard layout matching Joseph's mockup: sidebar nav with
 // anchors, top bar, status strip, card grid, activity + system cards.
-func TestDashboardLayoutV14(t *testing.T) {
+func TestDashboardLayoutV15(t *testing.T) {
 	for _, want := range []string{
 		`class="sidebar"`, `id="sideNav"`,
 		`href="#dashboard"`, `href="#card-phone"`, `href="#card-cameras"`,
 		`href="#card-lights"`, `href="#card-music"`, `href="#card-texts"`,
 		`href="#card-clipboard"`, `href="#card-spark"`, `href="#card-mac"`,
 		`href="#card-settings"`,
-		`Connected Services`, `Command Center v1.4.0`,
+		`Connected Services`, `Command Center <span id="ccVer">v1.5.0</span>`,
 		`CYBERMAN`, `COMMAND CENTER`,
 		`Phone · Watch · Lights · Cameras · Mac — One Place`,
 		`id="sysPill"`, `SYSTEM ONLINE`, `id="clock"`,
@@ -42,7 +42,9 @@ func TestDashboardLayoutV14(t *testing.T) {
 		`id="card-spark"`, `id="card-mac"`, `id="card-settings"`,
 		`id="card-activity"`, `LIVE ACTIVITY`, `id="activity"`,
 		`id="card-system"`, `SYSTEM STATUS`,
-		`id="gCpu"`, `id="gRam"`, `id="gDisk"`, `id="gWifi"`,
+		`id="gCpu"`, `id="gRam"`, `id="gDisk"`, `id="gWifi"`, `id="gWifiSsid"`,
+		`#card-music{grid-column:span 2`, `.camrow{grid-column:1/-1`,
+		`grid-auto-flow:dense`, `@media(max-width:1020px){.strip`,
 		`IP (Phone)`, `IP (Mac)`, `Mac uptime`,
 		`PHONE SECURITY CAMERA`, `MAC CAMERA`,
 		`livebadge`, `LIVE`,
@@ -61,7 +63,7 @@ func TestDashboardLayoutV14(t *testing.T) {
 	}
 	for _, banned := range []string{
 		"49%", "192.168.254.80", "Like a Rolling Stone",
-		"Text from Mom", "Kelvin A19", ">12%<", ">48%<", ">62%<",
+		"Text from Mom", "Kelvin A19", ">12%<", ">48%<", ">62%<", "v1.4.0",
 	} {
 		if strings.Contains(uiHTML, banned) {
 			t.Fatalf("uiHTML contains fake mockup data %q", banned)
@@ -70,7 +72,7 @@ func TestDashboardLayoutV14(t *testing.T) {
 }
 
 // All v1.3 controls must still be wired.
-func TestAllControlsWiredV14(t *testing.T) {
+func TestAllControlsWiredV15(t *testing.T) {
 	for _, want := range []string{
 		`act('/api/ring')`, `act('/api/battery')`,
 		`phoneCamArm(false)`, `phoneCamArm(true)`, `phoneCamDisarm()`,

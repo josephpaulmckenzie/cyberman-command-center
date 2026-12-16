@@ -388,12 +388,15 @@ func listDevices(ffmpeg string) []videoDevice {
 	return parseAVFoundationDevices(string(out))
 }
 
-// captureLoop runs ffmpeg MJPEG -> stdout, retrying once with looser
-// format args if the strict attempt dies before producing a frame
-// (webcams disagree about supported size/framerate combos).
-func (c *macCamera) captureLoop(ffmpeg string, deviceIdx, gen int) {
-	input := fmt.Sprintf("%d:none", deviceIdx)
-	attempts := [][]string{
+// captureAttempts: FaceTime HD cameras often support ONLY
+// 1280x720@30 (Joseph's, verified 2026-12-14) and reject 640x480
+// outright, so try the native mode first and scale down in filter.
+func captureAttempts(input string) [][]string {
+	return [][]string{
+		{"-hide_banner", "-loglevel", "error", "-f", "avfoundation",
+			"-framerate", "30", "-video_size", "1280x720", "-i", input,
+			"-vf", "fps=2,scale=640:-2", "-f", "image2pipe",
+			"-vcodec", "mjpeg", "-q:v", "5", "-"},
 		{"-hide_banner", "-loglevel", "error", "-f", "avfoundation",
 			"-framerate", "30", "-video_size", "640x480", "-i", input,
 			"-vf", "fps=2", "-f", "image2pipe", "-vcodec", "mjpeg",
@@ -403,6 +406,14 @@ func (c *macCamera) captureLoop(ffmpeg string, deviceIdx, gen int) {
 			"-vf", "fps=2,scale=640:-2", "-f", "image2pipe",
 			"-vcodec", "mjpeg", "-q:v", "5", "-"},
 	}
+}
+
+// captureLoop runs ffmpeg MJPEG -> stdout, retrying once with looser
+// format args if the strict attempt dies before producing a frame
+// (webcams disagree about supported size/framerate combos).
+func (c *macCamera) captureLoop(ffmpeg string, deviceIdx, gen int) {
+	input := fmt.Sprintf("%d:none", deviceIdx)
+	attempts := captureAttempts(input)
 	for i, args := range attempts {
 		frames, errText := c.runCapture(ffmpeg, args, gen)
 		if frames > 0 {

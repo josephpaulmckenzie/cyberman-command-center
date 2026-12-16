@@ -1,6 +1,6 @@
 package main
 
-// Command Center web UI v1.4: dashboard layout matching Joseph's
+// Command Center web UI v1.5: polished dashboard layout matching Joseph's
 // mockup — left sidebar nav + connected-services checklist, top bar
 // with SYSTEM ONLINE pill + live clock, status strip (Phone / Watch /
 // Lights / Mac Agent), 3-column card grid (Phone, Phone Security
@@ -20,10 +20,10 @@ body{margin:0;color:var(--silver);font:15px -apple-system,Helvetica,Arial,sans-s
 svg.ic{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto;vertical-align:-4px}
 svg.ic.fill{fill:currentColor;stroke:none}
 /* top bar */
-.topbar{display:flex;align-items:center;gap:18px;padding:14px 22px;border-bottom:1px solid var(--edge);background:linear-gradient(180deg,rgba(13,26,40,.92),rgba(8,17,27,.92));position:sticky;top:0;z-index:30;flex-wrap:wrap}
+.topbar{display:flex;align-items:center;gap:16px;padding:10px 20px;border-bottom:1px solid var(--edge);background:linear-gradient(180deg,rgba(13,26,40,.92),rgba(8,17,27,.92));position:sticky;top:0;z-index:30;flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:13px;min-width:0}
-.logo{width:52px;height:52px;flex:0 0 auto;filter:drop-shadow(0 0 10px rgba(44,232,213,.55))}
-.brand h1{margin:0;font-size:25px;line-height:1.02;letter-spacing:1.5px;font-weight:800}
+.logo{width:44px;height:44px;flex:0 0 auto;filter:drop-shadow(0 0 10px rgba(44,232,213,.55))}
+.brand h1{margin:0;font-size:22px;line-height:1.02;letter-spacing:1.5px;font-weight:800}
 .brand h1 .l1{color:#f2f7fb}.brand h1 .l2{color:var(--teal)}
 .tagline{color:var(--muted);border-left:1px solid var(--edge2);padding-left:18px;font-size:14.5px;white-space:nowrap}
 .topright{margin-left:auto;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
@@ -38,17 +38,17 @@ svg.ic.fill{fill:currentColor;stroke:none}
 .iconbtn:hover{color:var(--teal);border-color:var(--edge2);background:rgba(44,232,213,.07);box-shadow:none}
 /* layout */
 .layout{display:flex;align-items:stretch}
-.sidebar{width:212px;flex:0 0 212px;border-right:1px solid var(--edge);background:linear-gradient(180deg,rgba(10,20,32,.75),rgba(6,12,20,.9));display:flex;flex-direction:column;position:sticky;top:81px;height:calc(100vh - 81px);overflow-y:auto}
-.nav{padding:16px 12px 8px;display:flex;flex-direction:column;gap:3px}
-.nav a{display:flex;align-items:center;gap:12px;color:var(--silver);text-decoration:none;padding:10px 13px;border-radius:11px;font-size:15px;border:1px solid transparent}
+.sidebar{width:198px;flex:0 0 198px;border-right:1px solid var(--edge);background:linear-gradient(180deg,rgba(10,20,32,.75),rgba(6,12,20,.9));display:flex;flex-direction:column;position:sticky;top:65px;height:calc(100vh - 65px);overflow-y:auto}
+.nav{padding:12px 10px 6px;display:flex;flex-direction:column;gap:3px}
+.nav a{display:flex;align-items:center;gap:11px;color:var(--silver);text-decoration:none;padding:8px 12px;border-radius:11px;font-size:15px;border:1px solid transparent}
 .nav a:hover{background:rgba(44,232,213,.06)}
 .nav a.active{background:linear-gradient(90deg,rgba(44,232,213,.2),rgba(44,232,213,.05));border-color:rgba(44,232,213,.55);color:#eafffb;box-shadow:0 0 14px rgba(44,232,213,.18)}
 .nav a.active svg.ic{color:var(--teal)}
 .nav .sep{height:1px;background:var(--edge);margin:10px 4px}
-.scenic{margin-top:auto;position:relative;height:190px;overflow:hidden;background:linear-gradient(180deg,transparent 0%,rgba(10,40,60,.55) 45%,rgba(4,16,28,.95) 100%)}
-.scenic .moon{position:absolute;left:34px;top:52px;width:44px;height:44px;border-radius:50%;background:radial-gradient(circle at 38% 35%,#eafcff,#7fd8e8 55%,#2b7d96);box-shadow:0 0 34px 12px rgba(96,205,235,.45)}
-.scenic svg{position:absolute;left:0;right:0;bottom:0;width:100%;height:130px}
-.services{padding:14px 18px 20px;border-top:1px solid var(--edge);font-size:13.5px}
+.scenic{margin-top:auto;position:relative;height:104px;flex:0 0 auto;overflow:hidden;background:linear-gradient(180deg,transparent 0%,rgba(10,40,60,.55) 45%,rgba(4,16,28,.95) 100%)}
+.scenic .moon{position:absolute;left:30px;top:16px;width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 38% 35%,#eafcff,#7fd8e8 55%,#2b7d96);box-shadow:0 0 34px 12px rgba(96,205,235,.45)}
+.scenic svg{position:absolute;left:0;right:0;bottom:0;width:100%;height:74px}
+.services{padding:11px 16px 14px;flex:0 0 auto;border-top:1px solid var(--edge);font-size:13.5px}
 .services .ver{color:var(--muted);margin-bottom:9px}
 .services .svc{display:flex;align-items:center;gap:8px;padding:3.5px 0;color:var(--silver)}
 .services .svc .st{margin-left:auto;font-weight:700}
@@ -56,26 +56,30 @@ svg.ic.fill{fill:currentColor;stroke:none}
 .services .dot.on{background:var(--green);box-shadow:0 0 7px var(--green)}
 .services .dot.warn{background:var(--amber);box-shadow:0 0 7px var(--amber)}
 .ok{color:var(--teal)}.good{color:var(--green)}.bad{color:#ff9d7a}.warn{color:var(--amber)}.muted{color:var(--muted)}
-main{flex:1;min-width:0;padding:18px 20px 30px}
+main{flex:1;min-width:0;padding:14px 18px 26px;max-width:1720px;margin:0 auto;width:100%}
 /* status strip */
-.strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:16px}
-.strip .scard{display:flex;align-items:center;gap:13px;background:linear-gradient(165deg,var(--card),var(--card2));border:1px solid var(--edge);border-radius:15px;padding:13px 17px;min-width:0}
-.strip .scard>svg.ic{width:27px;height:27px;color:var(--teal)}
+.strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:13px}
+.strip .scard{display:flex;align-items:center;gap:10px;background:linear-gradient(165deg,rgba(44,232,213,.05),transparent 55%),linear-gradient(165deg,var(--card),var(--card2));border:1px solid var(--edge);border-radius:14px;padding:10px 14px;min-width:0;box-shadow:0 6px 18px rgba(0,0,0,.3)}
+.strip .scard>svg.ic{width:24px;height:24px;color:var(--teal)}
 .strip .t{font-weight:650;font-size:15.5px;white-space:nowrap}
 .strip .s{font-size:13px;display:flex;align-items:center;gap:6px;white-space:nowrap}
 .strip .s .dot{width:8px;height:8px;border-radius:50%;background:#4a5a6c}
 .strip .s.on{color:var(--green)}.strip .s.on .dot{background:var(--green);box-shadow:0 0 7px var(--green)}
 .strip .s.warn{color:var(--amber)}.strip .s.warn .dot{background:var(--amber);box-shadow:0 0 7px var(--amber)}
 .strip .s.off{color:#ff9d7a}.strip .s.off .dot{background:var(--red)}
-.strip .right{margin-left:auto;text-align:right;color:var(--muted);font-size:13.5px;white-space:nowrap}
+.strip .right{margin-left:auto;text-align:right;color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .batt{display:inline-block;width:30px;height:15px;border:1.6px solid var(--muted);border-radius:4px;position:relative;vertical-align:-2px}
 .batt:after{content:"";position:absolute;right:-5px;top:3px;width:3px;height:7px;background:var(--muted);border-radius:2px}
 .batt i{position:absolute;left:1.5px;top:1.5px;bottom:1.5px;border-radius:2px;background:var(--green)}
 /* cards */
-.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
-.card{background:linear-gradient(165deg,var(--card),var(--card2));border:1px solid var(--edge);border-radius:17px;padding:17px;box-shadow:0 10px 28px rgba(0,0,0,.38);min-width:0;scroll-margin-top:100px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;grid-auto-flow:dense;align-items:start}
+#card-music{grid-column:span 2;background:radial-gradient(560px 240px at 18% 0%,rgba(44,232,213,.1),transparent 60%),linear-gradient(165deg,var(--card),var(--card2))}
+#card-activity{grid-column:span 2}
+.camrow{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+@media(max-width:820px){.camrow{grid-template-columns:minmax(0,1fr)}}
+.card{background:linear-gradient(165deg,rgba(44,232,213,.035),transparent 45%),linear-gradient(165deg,var(--card),var(--card2));border:1px solid var(--edge);border-radius:16px;padding:14px 16px;box-shadow:0 10px 28px rgba(0,0,0,.38);min-width:0;scroll-margin-top:100px}
 .card.cam{border-color:rgba(44,232,213,.38)}
-.card h2{margin:0 0 13px;font-size:13.5px;letter-spacing:2.2px;color:var(--silver);display:flex;align-items:center;gap:9px;font-weight:700}
+.card h2{margin:0 0 10px;font-size:13.5px;letter-spacing:2.2px;color:var(--silver);display:flex;align-items:center;gap:9px;font-weight:700}
 .card h2 svg.ic{color:var(--teal)}
 .card h2 .sp{flex:1}
 .card h2 .hstat{letter-spacing:0;font-size:12.5px;color:var(--muted);font-weight:500;display:flex;align-items:center;gap:6px}
@@ -92,28 +96,28 @@ button.danger{color:#ffb3aa;border-color:rgba(255,107,94,.65);background:linear-
 button.wide{width:calc(100% - 6px)}
 .btnrow{display:flex;flex-wrap:wrap}
 .btnrow button{flex:1}
-input{background:#08111b;color:var(--silver);border:1px solid var(--edge);border-radius:11px;padding:10px 12px;width:100%;margin:4px 0;font-size:14px}
+input{background:#08111b;color:var(--silver);border:1px solid var(--edge);border-radius:11px;padding:9px 12px;width:100%;margin:4px 0;font-size:14px}
 input:focus{outline:none;border-color:var(--teal);box-shadow:0 0 0 3px rgba(44,232,213,.18)}
-label.fl{display:block;color:var(--muted);font-size:12px;letter-spacing:.6px;margin:9px 0 1px}
+label.fl{display:block;color:var(--muted);font-size:12px;letter-spacing:.6px;margin:7px 0 1px}
 pre{white-space:pre-wrap;word-break:break-word;font:12px ui-monospace,Menlo,monospace;color:var(--muted)}
 details{margin-top:9px}summary{cursor:pointer;color:var(--muted);font-size:13px;padding:5px 2px}
 .clip{border-top:1px solid var(--edge);padding:8px 0;font-size:14px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;font-size:14px;margin:4px 0}
 .kv b{color:var(--muted);font-weight:500;white-space:nowrap}
-.kv span{text-align:right;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kv span{text-align:right;min-width:0;overflow-wrap:anywhere;word-break:break-word}
 a.save{color:var(--teal);border:1px solid rgba(44,232,213,.6);border-radius:11px;padding:8px 14px;text-decoration:none;display:inline-flex;gap:7px;align-items:center;margin-top:8px;background:rgba(44,232,213,.08)}
 img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var(--edge)}
 .note{color:var(--muted);font-size:13px;margin-top:9px;line-height:1.45}
 /* phone card */
 .phonerow{display:flex;gap:16px;align-items:flex-start}
-.phoneart{width:74px;height:148px;flex:0 0 auto;border:2.5px solid #33475e;border-radius:15px;position:relative;overflow:hidden;background:linear-gradient(180deg,#1b2f5e 0%,#5a3d7a 34%,#c65d63 55%,#e88a5a 68%,#20303f 69%,#101c28 100%);box-shadow:0 8px 20px rgba(0,0,0,.5)}
+.phoneart{width:62px;height:124px;flex:0 0 auto;border:2.5px solid #33475e;border-radius:15px;position:relative;overflow:hidden;background:linear-gradient(180deg,#1b2f5e 0%,#5a3d7a 34%,#c65d63 55%,#e88a5a 68%,#20303f 69%,#101c28 100%);box-shadow:0 8px 20px rgba(0,0,0,.5)}
 .phoneart:before{content:"";position:absolute;left:50%;top:6px;transform:translateX(-50%);width:26px;height:7px;border-radius:99px;background:#0a0f16}
 .phoneart:after{content:"";position:absolute;left:0;right:0;bottom:0;height:44px;background:linear-gradient(160deg,transparent 30%,rgba(6,14,22,.92) 31%),linear-gradient(200deg,transparent 55%,rgba(6,14,22,.85) 56%)}
 .phonerow .kv{flex:1}
 /* camera preview */
-.preview{position:relative;border-radius:14px;overflow:hidden;border:1px solid var(--edge);background:radial-gradient(420px 200px at 70% 20%,rgba(120,160,200,.16),transparent 60%),linear-gradient(165deg,#16222f,#0a121c);min-height:168px;display:flex;align-items:center;justify-content:center;margin-bottom:11px}
+.preview{position:relative;border-radius:14px;overflow:hidden;border:1px solid var(--edge);background:radial-gradient(420px 200px at 70% 20%,rgba(120,160,200,.16),transparent 60%),linear-gradient(165deg,#16222f,#0a121c);min-height:142px;display:flex;align-items:center;justify-content:center;margin-bottom:11px}
 .preview img{width:100%;display:block}
-.preview .ph{color:var(--muted);text-align:center;padding:34px 16px;font-size:14px}
+.preview .ph{color:var(--muted);text-align:center;padding:26px 16px;font-size:14px}
 .preview .ph svg.ic{width:38px;height:38px;color:#3d5a72;display:block;margin:0 auto 9px}
 .livebadge{position:absolute;top:10px;right:10px;display:none;align-items:center;gap:6px;background:rgba(6,20,16,.78);border:1px solid rgba(61,220,132,.7);color:#b9f4d2;border-radius:999px;padding:3px 11px;font-size:12px;font-weight:700;letter-spacing:1px}
 .livebadge .dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green);animation:pulse 1.4s infinite}
@@ -123,18 +127,18 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
 .armedtxt{color:var(--red);font-weight:700}
 /* music player */
 .player{display:flex;gap:16px;align-items:center}
-.art{width:104px;height:104px;border-radius:14px;flex:0 0 auto;border:1px solid var(--edge);background:radial-gradient(circle at 50% 42%,rgba(44,232,213,.28),transparent 55%),linear-gradient(160deg,#1a2838,#0c141f);display:flex;align-items:center;justify-content:center;overflow:hidden}
+.art{width:96px;height:96px;border-radius:14px;flex:0 0 auto;border:1px solid var(--edge);background:radial-gradient(circle at 50% 42%,rgba(44,232,213,.28),transparent 55%),linear-gradient(160deg,#1a2838,#0c141f);display:flex;align-items:center;justify-content:center;overflow:hidden}
 .art img{width:100%;height:100%;object-fit:cover}
 .track{min-width:0;flex:1}
 .track .artist{color:var(--silver);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .track .title{font-size:17px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .track .album{color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.progress{height:7px;border-radius:99px;background:#1c2a3a;margin:14px 0 5px;overflow:hidden}
+.progress{height:7px;border-radius:99px;background:#1c2a3a;margin:11px 0 4px;overflow:hidden}
 .progress>div{height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,var(--teal-dim),var(--teal));box-shadow:0 0 10px rgba(44,232,213,.7);transition:width .6s linear}
 .times{display:flex;justify-content:space-between;color:var(--muted);font-size:12.5px}
-.transport{display:flex;align-items:center;justify-content:center;gap:16px;margin:10px 0 2px}
-.round{width:52px;height:52px;border-radius:50%;padding:0}
-.round.big{width:70px;height:70px;background:radial-gradient(circle at 35% 30%,rgba(44,232,213,.4),rgba(44,232,213,.12));box-shadow:0 0 20px rgba(44,232,213,.35)}
+.transport{display:flex;align-items:center;justify-content:center;gap:15px;margin:7px 0 1px}
+.round{width:48px;height:48px;border-radius:50%;padding:0}
+.round.big{width:64px;height:64px;background:radial-gradient(circle at 35% 30%,rgba(44,232,213,.4),rgba(44,232,213,.12));box-shadow:0 0 20px rgba(44,232,213,.35)}
 .round svg{width:24px;height:24px;fill:var(--teal)}
 .round.big svg{width:32px;height:32px}
 .transport .mini{background:none;border:none;color:var(--muted);padding:8px;margin:0}
@@ -144,9 +148,9 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
 .volrow .pct{width:44px;text-align:right;font-size:13.5px}
 .artistrow{display:flex;gap:8px;align-items:center}
 .artistrow input{flex:1}
-.lyrics{margin-top:13px;border-top:1px solid var(--edge);padding-top:10px}
+.lyrics{margin-top:10px;border-top:1px solid var(--edge);padding-top:8px}
 .lyrics h3{margin:0 0 7px;font-size:11.5px;letter-spacing:2.4px;color:var(--muted)}
-.lyricbox{max-height:178px;overflow-y:auto;padding-right:6px;font-size:14.5px;line-height:1.55}
+.lyricbox{max-height:126px;overflow-y:auto;padding-right:6px;font-size:14.5px;line-height:1.55}
 .lyricbox .line{color:var(--muted);padding:1px 6px;border-radius:6px}
 .lyricbox .line.cur{color:#eafffb;background:rgba(44,232,213,.16);font-weight:650}
 .lyricbox pre{font:14px -apple-system,Helvetica,Arial,sans-serif;color:var(--silver)}
@@ -162,7 +166,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
 .brightrow{display:flex;align-items:center;gap:10px;color:var(--muted)}
 .brightrow input[type=range]{flex:1;accent-color:var(--teal);padding:0;margin:0}
 .scene-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:13px}
-.scene-grid button{flex-direction:column;gap:5px;padding:11px 4px;margin:0;font-size:13.5px;border-radius:13px}
+.scene-grid button{flex-direction:column;gap:4px;padding:9px 4px;margin:0;font-size:13.5px;border-radius:13px}
 .scene-grid button svg.ic{width:21px;height:21px}
 /* mac agent */
 .laptop{width:104px;height:74px;flex:0 0 auto;position:relative}
@@ -170,20 +174,25 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
 .laptop .screen svg{width:24px;height:24px;fill:#e8f2f8}
 .laptop .deck{position:absolute;left:0;right:0;bottom:4px;height:9px;border-radius:3px 3px 9px 9px;background:linear-gradient(180deg,#5b7186,#33475e)}
 /* activity + system */
-.activity{list-style:none;margin:0;padding:0;max-height:252px;overflow-y:auto}
+.activity{list-style:none;margin:0;padding:0;max-height:176px;overflow-y:auto}
 .activity li{display:flex;gap:11px;padding:7px 0;border-bottom:1px solid rgba(29,52,72,.6);font-size:14px;align-items:flex-start}
 .activity li:last-child{border-bottom:none}
 .activity .when{color:var(--muted);font-size:12.5px;white-space:nowrap;padding-top:2px;width:64px;flex:0 0 auto}
 .activity svg.ic{width:17px;height:17px;color:var(--teal);margin-top:1px}
 .gauges{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:13px}
-.gauge{text-align:center}
-.gauge svg{width:74px;height:74px;transform:rotate(-90deg)}
+.gauge{text-align:center;min-width:0}
+.gauge .ring{position:relative;width:72px;height:72px;margin:0 auto}
+.gauge svg{width:72px;height:72px;transform:rotate(-90deg);display:block}
 .gauge .trackc{fill:none;stroke:#1c2a3a;stroke-width:7}
-.gauge .valc{fill:none;stroke:var(--teal);stroke-width:7;stroke-linecap:round;transition:stroke-dashoffset .7s}
-.gauge .lab{font-size:12px;color:var(--muted);letter-spacing:1px;margin-top:-52px}
-.gauge .num{font-size:16px;font-weight:700;margin:2px 0 26px}
-@media(max-width:1280px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.strip{grid-template-columns:repeat(2,minmax(0,1fr))}.tagline{display:none}}
-@media(max-width:820px){.grid{grid-template-columns:minmax(0,1fr)}.sidebar{display:none}.strip{grid-template-columns:minmax(0,1fr)}main{padding:14px}}
+.gauge .valc{fill:none;stroke:var(--teal);stroke-width:7;stroke-linecap:round;transition:stroke-dashoffset .7s;filter:drop-shadow(0 0 5px rgba(44,232,213,.55))}
+.gauge .ctr{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px}
+.gauge .lab{font-size:11px;color:var(--muted);letter-spacing:1px}
+.gauge .num{font-size:16px;font-weight:700;line-height:1.1}
+.gauge .sub{font-size:12px;color:var(--muted);margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:1280px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}#card-music{grid-column:1/-1}#card-activity{grid-column:auto}.tagline{display:none}}
+@media(max-width:1020px){.strip{grid-template-columns:repeat(2,minmax(0,1fr))}.strip .scard{padding:9px 12px}}
+@media(max-width:820px){.grid{grid-template-columns:minmax(0,1fr)}#card-music,#card-activity{grid-column:auto}.sidebar{display:none}main{padding:12px}}
+@media(max-width:560px){.strip{grid-template-columns:minmax(0,1fr)}}
 </style></head><body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
 <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M9.5 20v-5h5v5"/></symbol>
@@ -229,7 +238,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <span class="syspill off" id="sysPill"><span class="dot"></span><span id="sysPillTxt">CHECKING…</span></span>
   <span class="clock" id="clock"></span>
   <button class="iconbtn" title="Settings" onclick="goCard('card-settings')"><svg class="ic"><use href="#i-gear"/></svg></button>
-  <button class="iconbtn" title="About: Command Center v1.4.0 — localhost only, never port-forward" onclick="alert('Cyberman Command Center v1.4.0\nLocalhost only (127.0.0.1:8771). Never port-forward it, the phone API (8770), or CybermanServer (8000).')"><svg class="ic"><use href="#i-info"/></svg></button>
+  <button class="iconbtn" title="About: Command Center v1.5.0 — localhost only, never port-forward" onclick="alert('Cyberman Command Center v1.5.0\nLocalhost only (127.0.0.1:8771). Never port-forward it, the phone API (8770), or CybermanServer (8000).')"><svg class="ic"><use href="#i-info"/></svg></button>
  </div>
 </header>
 <div class="layout">
@@ -251,7 +260,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <svg viewBox="0 0 212 130" preserveAspectRatio="none"><path d="M0 130 40 62 78 96 118 44 160 88 212 52v78z" fill="#0a2236"/><path d="M0 130 26 92l14 20 12-26 18 34 16-22 20 32zM120 130l18-30 14 18 16-28 18 30 14-16 12 26z" fill="#04101c"/></svg>
  </div>
  <div class="services">
-  <div class="ver">Command Center v1.4.0</div>
+  <div class="ver">Command Center <span id="ccVer">v1.5.0</span></div>
   <div class="svc"><span class="dot" id="svcDotAll"></span>Connected Services</div>
   <div class="svc">Phone<span class="st" id="svcPhone">—</span></div>
   <div class="svc">Lights<span class="st" id="svcLights">—</span></div>
@@ -267,44 +276,6 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <div class="scard"><svg class="ic"><use href="#i-laptop"/></svg><div><div class="t">Mac Agent</div><div class="s off" id="stripMac"><span class="dot"></span>Checking…</div></div><div class="right" id="stripMacHost"></div></div>
  </div>
 <div class="grid">
- <div class="card" id="card-phone"><h2><svg class="ic"><use href="#i-phone"/></svg>PHONE<span class="sp"></span><span id="phonePill"></span></h2>
-  <div class="phonerow"><div class="phoneart" aria-hidden="true"></div><div class="kv" id="phoneKv"><b>Status</b><span class="muted">Checking…</span></div></div>
-  <div class="btnrow" style="margin-top:12px">
-   <button onclick="act('/api/ring')"><svg class="ic"><use href="#i-ring"/></svg>Ring</button>
-   <button onclick="phonePhoto(false)"><svg class="ic"><use href="#i-camera"/></svg>Rear photo</button>
-   <button onclick="phonePhoto(true)"><svg class="ic"><use href="#i-camera"/></svg>Front photo</button>
-   <button onclick="act('/api/battery')"><svg class="ic"><use href="#i-battery"/></svg>Battery</button>
-  </div>
-  <div id="photoOut"></div>
-  <div id="phoneDetails"></div></div>
- <div class="card cam" id="card-cameras"><h2><svg class="ic"><use href="#i-camera"/></svg>PHONE SECURITY CAMERA<span class="sp"></span><span class="hstat" id="phonecamHstat"><span class="dot"></span>Checking…</span></h2>
-  <div class="preview" id="phonecamPreview"><div class="ph" id="phonecamPh"><svg class="ic"><use href="#i-camera"/></svg>Live view off — press Live view</div><span class="livebadge"><span class="dot"></span>LIVE</span><span class="stamp" id="phonecamStamp"></span></div>
-  <div id="phonecam" class="muted">Checking…</div>
-  <div class="btnrow">
-   <button class="danger" onclick="phoneCamArm(false)"><svg class="ic"><use href="#i-power"/></svg>Arm rear</button>
-   <button class="danger" onclick="phoneCamArm(true)"><svg class="ic"><use href="#i-power"/></svg>Arm front</button>
-   <button onclick="phoneCamDisarm()">Disarm</button>
-  </div>
-  <div class="btnrow">
-   <button onclick="phoneLive(true)"><svg class="ic fill"><use href="#i-play"/></svg>Live view</button>
-   <button onclick="phoneLive(false)"><svg class="ic fill"><use href="#i-stop"/></svg>Stop live</button>
-  </div>
-  <div id="phonecamOut"></div>
-  <div class="note">Armed = motion buzzes your watch with a snapshot (max 1/min), saved to CybermanServer. Keep the phone plugged in; Android shows the camera dot. Live view is home-Wi-Fi only.</div></div>
- <div class="card cam"><h2><svg class="ic"><use href="#i-camera"/></svg>MAC CAMERA<span class="sp"></span><span class="hstat" id="maccamHstat"><span class="dot"></span>Checking…</span></h2>
-  <div class="preview" id="maccamPreview"><div class="ph" id="maccamPh"><svg class="ic"><use href="#i-camera"/></svg>Preview off — press Preview</div><span class="livebadge"><span class="dot"></span>LIVE</span><span class="stamp" id="maccamStamp"></span></div>
-  <div id="maccam" class="muted">Checking…</div>
-  <div class="btnrow">
-   <button class="danger" onclick="macCamArm(true)"><svg class="ic"><use href="#i-camera"/></svg>Arm Mac camera</button>
-   <button onclick="macCamArm(false)">Disarm</button>
-  </div>
-  <div class="btnrow">
-   <button onclick="macPreview(true)"><svg class="ic fill"><use href="#i-play"/></svg>Preview</button>
-   <button onclick="macPreview(false)"><svg class="ic fill"><use href="#i-stop"/></svg>Stop preview</button>
-  </div>
-  <button class="wide" onclick="macSnapshot()"><svg class="ic"><use href="#i-save"/></svg>Save snapshot (.jpg)</button>
-  <div id="maccamOut"></div>
-  <div class="note">Mac webcam motion buzzes your watch with a snapshot; snapshots save in ~/.cyberman-command-center/snapshots and CybermanServer. Green camera light stays on while armed/previewing. Needs ffmpeg: <b>sudo port install ffmpeg</b> (MacPorts). First use may ask Camera permission — System Settings → Privacy &amp; Security → Camera.</div></div>
  <div class="card" id="card-music"><h2><svg class="ic"><use href="#i-music"/></svg>MUSIC</h2>
   <div class="player">
    <div class="art" id="npArt"><svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#2ce8d5" stroke-width="1.4"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.6" fill="#2ce8d5" stroke="none"/><path d="M12 3a9 9 0 0 1 7.8 4.5M12 21a9 9 0 0 1-7.8-4.5" stroke-linecap="round"/></svg></div>
@@ -334,6 +305,46 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   </div>
   <div class="lyrics"><h3>LYRICS</h3><div class="lyricbox" id="lyricBox"><span class="muted">Lyrics appear here when a song plays (via LRCLIB; only title/artist/album/duration are sent).</span></div></div>
  </div>
+ <div class="camrow">
+ <div class="card cam" id="card-cameras"><h2><svg class="ic"><use href="#i-camera"/></svg>PHONE SECURITY CAMERA<span class="sp"></span><span class="hstat" id="phonecamHstat"><span class="dot"></span>Checking…</span></h2>
+  <div class="preview" id="phonecamPreview"><div class="ph" id="phonecamPh"><svg class="ic"><use href="#i-camera"/></svg>Live view off — press Live view</div><span class="livebadge"><span class="dot"></span>LIVE</span><span class="stamp" id="phonecamStamp"></span></div>
+  <div id="phonecam" class="muted">Checking…</div>
+  <div class="btnrow">
+   <button class="danger" onclick="phoneCamArm(false)"><svg class="ic"><use href="#i-power"/></svg>Arm rear</button>
+   <button class="danger" onclick="phoneCamArm(true)"><svg class="ic"><use href="#i-power"/></svg>Arm front</button>
+   <button onclick="phoneCamDisarm()">Disarm</button>
+  </div>
+  <div class="btnrow">
+   <button onclick="phoneLive(true)"><svg class="ic fill"><use href="#i-play"/></svg>Live view</button>
+   <button onclick="phoneLive(false)"><svg class="ic fill"><use href="#i-stop"/></svg>Stop live</button>
+  </div>
+  <div id="phonecamOut"></div>
+  <div class="note">Armed = motion buzzes your watch with a snapshot (max 1/min), saved to CybermanServer. Keep the phone plugged in; Android shows the camera dot. Live view is home-Wi-Fi only.</div></div>
+ <div class="card cam" id="card-maccamera"><h2><svg class="ic"><use href="#i-camera"/></svg>MAC CAMERA<span class="sp"></span><span class="hstat" id="maccamHstat"><span class="dot"></span>Checking…</span></h2>
+  <div class="preview" id="maccamPreview"><div class="ph" id="maccamPh"><svg class="ic"><use href="#i-camera"/></svg>Preview off — press Preview</div><span class="livebadge"><span class="dot"></span>LIVE</span><span class="stamp" id="maccamStamp"></span></div>
+  <div id="maccam" class="muted">Checking…</div>
+  <div class="btnrow">
+   <button class="danger" onclick="macCamArm(true)"><svg class="ic"><use href="#i-camera"/></svg>Arm Mac camera</button>
+   <button onclick="macCamArm(false)">Disarm</button>
+  </div>
+  <div class="btnrow">
+   <button onclick="macPreview(true)"><svg class="ic fill"><use href="#i-play"/></svg>Preview</button>
+   <button onclick="macPreview(false)"><svg class="ic fill"><use href="#i-stop"/></svg>Stop preview</button>
+  </div>
+  <button class="wide" onclick="macSnapshot()"><svg class="ic"><use href="#i-save"/></svg>Save snapshot (.jpg)</button>
+  <div id="maccamOut"></div>
+  <div class="note">Mac webcam motion buzzes your watch with a snapshot; snapshots save in ~/.cyberman-command-center/snapshots and CybermanServer. Green camera light stays on while armed/previewing. Needs ffmpeg: <b>sudo port install ffmpeg</b> (MacPorts). First use may ask Camera permission — System Settings → Privacy &amp; Security → Camera.</div></div>
+ </div>
+ <div class="card" id="card-phone"><h2><svg class="ic"><use href="#i-phone"/></svg>PHONE<span class="sp"></span><span id="phonePill"></span></h2>
+  <div class="phonerow"><div class="phoneart" aria-hidden="true"></div><div class="kv" id="phoneKv"><b>Status</b><span class="muted">Checking…</span></div></div>
+  <div class="btnrow" style="margin-top:12px">
+   <button onclick="act('/api/ring')"><svg class="ic"><use href="#i-ring"/></svg>Ring</button>
+   <button onclick="phonePhoto(false)"><svg class="ic"><use href="#i-camera"/></svg>Rear photo</button>
+   <button onclick="phonePhoto(true)"><svg class="ic"><use href="#i-camera"/></svg>Front photo</button>
+   <button onclick="act('/api/battery')"><svg class="ic"><use href="#i-battery"/></svg>Battery</button>
+  </div>
+  <div id="photoOut"></div>
+  <div id="phoneDetails"></div></div>
  <div class="card" id="card-lights"><h2><svg class="ic"><use href="#i-bulb"/></svg>LIGHTS<span class="sp"></span><span id="lightsPill"></span></h2>
   <div class="lightrow">
    <div class="bulb off" id="bulbVisual"><div class="glass"></div><div class="base"></div></div>
@@ -383,6 +394,8 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <input id="phoneHost" placeholder="192.168.254.xx">
   <label class="fl">Phone API token</label>
   <input id="phoneToken" type="password" placeholder="Phone API token (from CybermanWatch Command Center card)">
+  <label class="fl">Mac agent host (this Mac's Wi-Fi IP; agent does not listen on 127.0.0.1)</label>
+  <input id="macHost" placeholder="192.168.254.79">
   <label class="fl">CybermanMac agent token</label>
   <input id="macToken" type="password" placeholder="CybermanMac agent token">
   <label class="fl">CybermanServer IP (iPhone, snapshot saves)</label>
@@ -398,10 +411,10 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <div id="logWrap" style="display:none"><pre id="log"></pre></div></div>
  <div class="card" id="card-system"><h2><svg class="ic"><use href="#i-server"/></svg>SYSTEM STATUS</h2>
   <div class="gauges">
-   <div class="gauge"><svg viewBox="0 0 84 84"><circle class="trackc" cx="42" cy="42" r="35"/><circle class="valc" id="gCpu" cx="42" cy="42" r="35" stroke-dasharray="220" stroke-dashoffset="220"/></svg><div class="lab">CPU</div><div class="num" id="gCpuNum">—</div></div>
-   <div class="gauge"><svg viewBox="0 0 84 84"><circle class="trackc" cx="42" cy="42" r="35"/><circle class="valc" id="gRam" cx="42" cy="42" r="35" stroke-dasharray="220" stroke-dashoffset="220"/></svg><div class="lab">RAM</div><div class="num" id="gRamNum">—</div></div>
-   <div class="gauge"><svg viewBox="0 0 84 84"><circle class="trackc" cx="42" cy="42" r="35"/><circle class="valc" id="gDisk" cx="42" cy="42" r="35" stroke-dasharray="220" stroke-dashoffset="220"/></svg><div class="lab">Disk</div><div class="num" id="gDiskNum">—</div></div>
-   <div class="gauge"><svg viewBox="0 0 84 84"><circle class="trackc" cx="42" cy="42" r="35"/><circle class="valc" id="gWifi" cx="42" cy="42" r="35" stroke-dasharray="220" stroke-dashoffset="220"/></svg><div class="lab">Wi-Fi</div><div class="num" id="gWifiNum" style="font-size:13.5px">—</div></div>
+   <div class="gauge"><div class="ring"><svg viewBox="0 0 84 84"><circle class="trackc" cx="42" cy="42" r="35"/><circle class="valc" id="gCpu" cx="42" cy="42" r="35" stroke-dasharray="220" stroke-dashoffset="220"/></svg><div class="ctr"><div class="lab">CPU</div><div class="num" id="gCpuNum">—</div></div></div></div>
+   <div class="gauge"><div class="ring"><svg viewBox="0 0 84 84"><circle class="trackc" cx="42" cy="42" r="35"/><circle class="valc" id="gRam" cx="42" cy="42" r="35" stroke-dasharray="220" stroke-dashoffset="220"/></svg><div class="ctr"><div class="lab">RAM</div><div class="num" id="gRamNum">—</div></div></div></div>
+   <div class="gauge"><div class="ring"><svg viewBox="0 0 84 84"><circle class="trackc" cx="42" cy="42" r="35"/><circle class="valc" id="gDisk" cx="42" cy="42" r="35" stroke-dasharray="220" stroke-dashoffset="220"/></svg><div class="ctr"><div class="lab">Disk</div><div class="num" id="gDiskNum">—</div></div></div></div>
+   <div class="gauge"><div class="ring"><svg viewBox="0 0 84 84"><circle class="trackc" cx="42" cy="42" r="35"/><circle class="valc" id="gWifi" cx="42" cy="42" r="35" stroke-dasharray="220" stroke-dashoffset="220"/></svg><div class="ctr"><div class="lab">Wi-Fi</div><div class="num" id="gWifiNum">—</div></div></div><div class="sub" id="gWifiSsid" title="">—</div></div>
   </div>
   <div class="kv" id="systemKv"><b>Status</b><span class="muted">Checking…</span></div></div>
 </div>
@@ -414,6 +427,7 @@ function log(m){$('log').textContent=(typeof m==='string'?m:JSON.stringify(m,nul
 function toggleLog(){const w=$('logWrap');w.style.display=w.style.display==='none'?'block':'none'}
 async function j(u,o){const r=await fetch(u,o);return r.json()}
 function details(data){return '<details><summary>Details</summary><pre>'+esc(JSON.stringify(data,null,1))+'</pre></details>'}
+function prettyMacBattery(raw){const pct=raw.match(/(\d+)%/);if(!pct)return raw;let out=pct[1]+'%';if(/charging/i.test(raw)&&!/discharging/i.test(raw))out+=' · charging';else if(/discharging/i.test(raw))out+=' · on battery';else if(/charged/i.test(raw))out+=' · charged';const rem=raw.match(/(\d+:\d+) remaining/);if(rem&&rem[1]!=='0:00')out+=' · '+rem[1]+' left';return out}
 function kv(rows){return rows.filter(r=>r[1]!==''&&r[1]!=null).map(r=>'<b>'+esc(r[0])+'</b><span>'+r[1]+'</span>').join('')}
 function goCard(id){const el=$(id);if(el)el.scrollIntoView({behavior:'smooth',block:'start'})}
 /* clock */
@@ -523,7 +537,7 @@ async function refresh(){
   $('mac').innerHTML='<span class="good">● Connected</span>'+(d.host?' — '+esc(d.host):'');
   $('macName').textContent='CybermanMac'+(d.version?' v'+d.version:' agent');
   $('mac').innerHTML+='<div class="kv">'+kv([
-   ['Battery',d.battery?esc(String(d.battery)):''],
+   ['Battery',d.battery?esc(prettyMacBattery(String(d.battery))):''],
    ['Wi-Fi',d.wifi?esc(d.wifi):''],
    ['Disk free',d.diskFreeGB!=null?Math.round(d.diskFreeGB)+' GB':'']])+'</div>'+details(d);
  }else{
@@ -536,19 +550,21 @@ async function refresh(){
  gauge('gCpu','gCpuNum',sys.cpuPercent);
  gauge('gRam','gRamNum',sys.ramPercent);
  gauge('gDisk','gDiskNum',sys.diskPercent);
- if(sys.wifi){$('gWifi').style.strokeDashoffset=0;$('gWifiNum').textContent=sys.wifi}
- else{$('gWifi').style.strokeDashoffset=220;$('gWifiNum').textContent='—'}
+ if(sys.wifi){$('gWifi').style.strokeDashoffset=0;$('gWifiNum').textContent='On';$('gWifiSsid').textContent=sys.wifi;$('gWifiSsid').title=sys.wifi}
+ else{$('gWifi').style.strokeDashoffset=220;$('gWifiNum').textContent='—';$('gWifiSsid').textContent='—';$('gWifiSsid').title=''}
+ if(sys.version)$('ccVer').textContent='v'+sys.version;
  $('systemKv').innerHTML=kv([
   ['IP (Phone)',s.settings&&s.settings.phoneHost?esc(s.settings.phoneHost):'—'],
   ['IP (Mac)',sys.macIp?esc(sys.macIp):'—'],
   ['Mac uptime',fmtUptime(sys.uptimeSeconds)],
   ['CybermanWatch',phoneD&&phoneD.version?('v'+phoneD.version):'—'],
-  ['Command Center','v'+(sys.version||'1.4.0')],
+  ['Command Center','v'+(sys.version||'1.5.0')],
   ['CybermanMac',s.mac.connected?('connected'+(s.mac.data&&s.mac.data.version?' v'+s.mac.data.version:'')):'<span class="warn">Not Connected</span>']]);
  /* settings prefill (never tokens) */
  if(s.settings){
   if(!$('phoneHost').value)$('phoneHost').value=s.settings.phoneHost||'';
   if(!$('serverHost').value)$('serverHost').value=s.settings.serverHost||'';
+  if(!$('macHost').value)$('macHost').value=s.settings.macHost||'';
   if(!$('macCameraDevice').value)$('macCameraDevice').value=s.settings.macCameraDevice;
   $('phoneToken').placeholder=s.settings.phoneTokenSet?'Phone API token (saved — blank keeps it)':'Phone API token (from CybermanWatch Command Center card)';
   $('macToken').placeholder=s.settings.macTokenSet?'CybermanMac agent token (saved — blank keeps it)':'CybermanMac agent token';
@@ -569,7 +585,7 @@ async function askSpark(){$('sparkOut').textContent='Asking Spark…';addActivit
 async function fetchMacClip(){const r=await j('/api/ui/mac/clipboard');$('macclip').textContent=r.ok?r.text:('Error: '+r.error);addActivity('clip','Fetched Mac clipboard');refresh()}
 async function setMacClip(){log(await j('/api/ui/mac/clipboard',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:$('clipText').value})}));addActivity('clip','Set Mac clipboard');refresh()}
 function sendPhoneClip(){act('/api/clipboard',{text:$('clipText').value})}
-async function saveSettings(){const r=await j('/api/ui/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phoneHost:$('phoneHost').value,phoneToken:$('phoneToken').value,macToken:$('macToken').value,serverHost:$('serverHost').value,macCameraDevice:parseInt($('macCameraDevice').value||'0',10)||0})});$('setMsg').textContent=r.ok?'Saved.':'Error: '+r.error;if(r.ok)addActivity('settings','Settings saved');$('phoneToken').value='';$('macToken').value='';refresh()}
+async function saveSettings(){const r=await j('/api/ui/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phoneHost:$('phoneHost').value,phoneToken:$('phoneToken').value,macHost:$('macHost').value,macToken:$('macToken').value,serverHost:$('serverHost').value,macCameraDevice:parseInt($('macCameraDevice').value||'0',10)||0})});$('setMsg').textContent=r.ok?'Saved.':'Error: '+r.error;if(r.ok)addActivity('settings','Settings saved');$('phoneToken').value='';$('macToken').value='';refresh()}
 function reconnectMac(){addActivity('mac','Mac Agent reconnect check');refresh()}
 /* cameras */
 function camStatusText(c){if(!c)return 'unknown';let t=c.armed?'ARMED':'Off';if(c.live)t+=' · live';t+=' · '+(c.front?'front':'rear')+' · alerts '+(c.alertCount||0);if(c.lastMotionAtMs)t+=' · last motion '+new Date(c.lastMotionAtMs).toLocaleTimeString();if(c.lastError)t+=' · ⚠ '+c.lastError;if(c.lastAlertNote)t+=' · '+c.lastAlertNote;return t}

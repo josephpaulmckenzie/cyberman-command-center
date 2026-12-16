@@ -308,3 +308,14 @@ func TestMusicPlayerUI(t *testing.T) {
 		}
 	}
 }
+
+func TestCaptureAttemptsNative720First(t *testing.T) {
+	attempts := captureAttempts("0:none")
+	if len(attempts) != 3 {
+		t.Fatalf("want 3 attempts, got %d", len(attempts))
+	}
+	joined := strings.Join(attempts[0], " ")
+	if !strings.Contains(joined, "1280x720") || !strings.Contains(joined, "scale=640") {
+		t.Fatalf("first attempt must be native 720p scaled: %s", joined)
+	}
+}

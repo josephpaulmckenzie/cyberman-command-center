@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -37,6 +38,55 @@ func (s *server) macClient() *apiClient {
 	return newClient(st.MacHost, st.MacPort, st.MacToken)
 }
 
+// macClients: configured host first, then this Mac's LAN IPv4s.
+// The CybermanMac agent binds LAN/Tailscale addresses, NOT
+// 127.0.0.1 (verified on Joseph's Mac 2026-12-14), so the old
+// localhost default could never connect.
+func (s *server) macClients() []*apiClient {
+	st := s.settings.get()
+	hosts := []string{strings.TrimSpace(st.MacHost)}
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, a := range addrs {
+			ipnet, ok := a.(*net.IPNet)
+			if !ok || ipnet.IP.To4() == nil || ipnet.IP.IsLoopback() {
+				continue
+			}
+			h := ipnet.IP.String()
+			dup := false
+			for _, x := range hosts {
+				if x == h {
+					dup = true
+				}
+			}
+			if !dup {
+				hosts = append(hosts, h)
+			}
+		}
+	}
+	var out []*apiClient
+	for _, h := range hosts {
+		if h != "" {
+			out = append(out, newClient(h, st.MacPort, st.MacToken))
+		}
+	}
+	return out
+}
+
+func (s *server) macDo(method, path string, body any) (map[string]any, error) {
+	var lastErr error
+	for _, c := range s.macClients() {
+		data, err := c.do(method, path, body)
+		if err == nil {
+			return data, nil
+		}
+		lastErr = err
+		if !strings.Contains(err.Error(), "unreachable") {
+			return data, err // auth/HTTP errors: host answered, stop
+		}
+	}
+	return nil, lastErr
+}
+
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
@@ -57,7 +107,11 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	mac := section{Connected: false, Reason: "agent token not set — add it in Settings"}
 	if st.MacToken != "" {
-		mac = fetchSection(s.macClient(), "/api/status")
+		if data, err := s.macDo("GET", "/api/status", nil); err == nil {
+			mac = section{Connected: true, Data: data}
+		} else {
+			mac = section{Connected: false, Reason: friendlyErr(err)}
+		}
 	}
 	writeJSON(w, 200, map[string]any{"phone": phone, "mac": mac, "lights": lights, "settings": st.publicView(), "macCamera": s.macCam.status(), "system": collectSystemStatus()})
 }
@@ -114,7 +168,7 @@ func (s *server) handleMacClipboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		data, err := s.macClient().get("/api/clipboard")
+		data, err := s.macDo("GET", "/api/clipboard", nil)
 		if err != nil {
 			writeJSON(w, 200, map[string]any{"ok": false, "error": friendlyErr(err)})
 			return
@@ -133,7 +187,7 @@ func (s *server) handleMacClipboard(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "bad JSON"})
 		return
 	}
-	data, err := s.macClient().post("/api/clipboard", map[string]any{"text": req.Text})
+	data, err := s.macDo("POST", "/api/clipboard", map[string]any{"text": req.Text})
 	if err != nil {
 		writeJSON(w, 200, map[string]any{"ok": false, "error": friendlyErr(err)})
 		return
