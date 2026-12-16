@@ -22,7 +22,7 @@ func TestPhotoButtonsChooseCamera(t *testing.T) {
 	}
 }
 
-// v1.7.0 dashboard layout (strict 3-column equal grid, mockup rows) matching Joseph's mockup: sidebar nav with
+// v1.7.1 dashboard layout (strict 3-column equal grid, mockup rows) matching Joseph's mockup: sidebar nav with
 // anchors, top bar, status strip, card grid, activity + system cards.
 func TestDashboardLayoutV160(t *testing.T) {
 	for _, want := range []string{
@@ -31,7 +31,7 @@ func TestDashboardLayoutV160(t *testing.T) {
 		`href="#card-lights"`, `href="#card-music"`, `href="#card-texts"`,
 		`href="#card-clipboard"`, `href="#card-spark"`, `href="#card-mac"`,
 		`href="#card-settings"`,
-		`Connected Services`, `Command Center <span id="ccVer">v1.7.0</span>`,
+		`Connected Services`, `Command Center <span id="ccVer">v1.7.1</span>`,
 		`CYBERMAN`, `COMMAND CENTER`,
 		`Phone · Watch · Lights · Cameras · Mac — One Place`,
 		`id="sysPill"`, `SYSTEM ONLINE`, `id="clock"`,
@@ -42,6 +42,7 @@ func TestDashboardLayoutV160(t *testing.T) {
 		`id="card-spark"`, `id="card-mac"`, `id="card-settings"`,
 		`id="card-activity"`, `LIVE ACTIVITY`, `id="activity"`,
 		`id="card-system"`, `SYSTEM STATUS`,
+		`id="card-serverfiles"`, `.filerow{display:grid;grid-template-columns:auto minmax(0,1fr) auto`, `.filelist{max-height:300px;overflow-y:auto;overflow-x:hidden`, `class="chooselabel"`, `id="serverUploadName"`,
 		`id="gCpu"`, `id="gRam"`, `id="gDisk"`, `id="gWifi"`, `id="gWifiSsid"`,
 		`class="grid3"`, `.grid3{display:grid;grid-template-columns:repeat(3`,
 		`@media(max-width:1100px){.grid3{grid-template-columns:repeat(2`,

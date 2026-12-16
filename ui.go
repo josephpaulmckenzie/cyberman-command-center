@@ -1,6 +1,6 @@
 package main
 
-// Command Center web UI v1.7.0: strict 3-column equal grid matching
+// Command Center web UI v1.7.1: strict 3-column equal grid matching
 // Joseph's mockup — rows [Phone|Phone Security Camera|Mac Camera]
 // [Music|Lights|Texts] [Clipboard|Spark|Mac Agent]
 // [Settings|Live Activity|System Status], slim sidebar with scenic
@@ -82,11 +82,23 @@ main{flex:1;min-width:0;padding:12px 14px 20px;max-width:1500px;margin:0 auto;wi
 .serverrow>.card{display:flex;flex-direction:column}
 .serverrow>.card .note{margin-top:auto;padding-top:8px}
 @media(max-width:1100px){.serverrow{grid-template-columns:minmax(0,1fr)}}
-.filelist{max-height:300px;overflow:auto;margin-top:8px}
-.filerow{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid rgba(44,232,213,.08)}
+.filelist{max-height:300px;overflow-y:auto;overflow-x:hidden;margin-top:8px;max-width:100%}
+.filerow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid rgba(44,232,213,.08);max-width:100%}
 .filerow img{width:64px;height:48px;object-fit:cover;border-radius:8px;border:1px solid var(--edge)}
-.filerow .fname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.filerow .fmeta{color:var(--muted);font-size:12.5px;white-space:nowrap}
+.filerow .ftext{min-width:0}
+.filerow .fname{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.filerow .fmeta{display:block;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
+.filerow a.save{margin-top:0;white-space:nowrap;flex:0 0 auto}
+.uploadrow{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch;margin-top:12px;max-width:100%}
+.chooselabel{flex:1 1 180px;min-width:0;display:flex;align-items:center;gap:8px;border:1px dashed rgba(44,232,213,.55);border-radius:11px;padding:8px 13px;color:var(--teal);cursor:pointer;font-size:14px;background:rgba(44,232,213,.05)}
+.chooselabel:hover{background:rgba(44,232,213,.14)}
+.chooselabel .chosen{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.chooselabel input[type=file]{display:none}
+.uploadrow button{flex:0 0 auto;margin:0}
+.card{overflow:hidden}
+.strip .t,.strip .s{overflow:hidden;text-overflow:ellipsis;min-width:0}
+@media(max-width:1100px){.strip{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:720px){.strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .card{background:linear-gradient(165deg,rgba(44,232,213,.035),transparent 45%),linear-gradient(165deg,var(--card),var(--card2));border:1px solid var(--edge);border-radius:14px;padding:12px 14px;box-shadow:0 10px 28px rgba(0,0,0,.38);min-width:0;scroll-margin-top:100px}
 .card.cam{border-color:rgba(44,232,213,.38)}
 .card h2{margin:0 0 10px;font-size:13.5px;letter-spacing:2.2px;color:var(--silver);display:flex;align-items:center;gap:9px;font-weight:700}
@@ -251,7 +263,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <span class="syspill off" id="sysPill"><span class="dot"></span><span id="sysPillTxt">CHECKING…</span></span>
   <span class="clock" id="clock"></span>
   <button class="iconbtn" title="Settings" onclick="goCard('card-settings')"><svg class="ic"><use href="#i-gear"/></svg></button>
-  <button class="iconbtn" title="About: Command Center v1.7.0 — localhost only, never port-forward" onclick="alert('Cyberman Command Center v1.7.0\nLocalhost only (127.0.0.1:8771). Never port-forward it, the phone API (8770), or CybermanServer (8000).')"><svg class="ic"><use href="#i-info"/></svg></button>
+  <button class="iconbtn" title="About: Command Center v1.7.1 — localhost only, never port-forward" onclick="alert('Cyberman Command Center v1.7.1\nLocalhost only (127.0.0.1:8771). Never port-forward it, the phone API (8770), or CybermanServer (8000).')"><svg class="ic"><use href="#i-info"/></svg></button>
  </div>
 </header>
 <div class="layout">
@@ -274,7 +286,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <svg viewBox="0 0 212 130" preserveAspectRatio="none"><path d="M0 130 40 62 78 96 118 44 160 88 212 52v78z" fill="#0a2236"/><path d="M0 130 26 92l14 20 12-26 18 34 16-22 20 32zM120 130l18-30 14 18 16-28 18 30 14-16 12 26z" fill="#04101c"/></svg>
  </div>
  <div class="services">
-  <div class="ver">Command Center <span id="ccVer">v1.7.0</span></div>
+  <div class="ver">Command Center <span id="ccVer">v1.7.1</span></div>
   <div class="svc"><span class="dot" id="svcDotAll"></span>Connected Services</div>
   <div class="svc">Phone<span class="st" id="svcPhone">—</span></div>
   <div class="svc">Lights<span class="st" id="svcLights">—</span></div>
@@ -447,8 +459,8 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <div class="note">CybermanServer lives on the iPhone 7 — always-on even when this Mac sleeps. This card just controls it from here.</div></div>
  <div class="card" id="card-serverfiles"><h2><svg class="ic"><use href="#i-clip"/></svg>SERVER FILES<span class="sp"></span><button onclick="loadServerFiles()">Refresh</button></h2>
   <div id="serverFiles" class="muted">Loading…</div>
-  <div class="btnrow" style="margin-top:12px">
-   <input type="file" id="serverUploadFile" style="flex:1;min-width:0">
+  <div class="uploadrow">
+   <label class="chooselabel" for="serverUploadFile">Choose file<span class="chosen" id="serverUploadName">No file chosen</span><input type="file" id="serverUploadFile" onchange="$('serverUploadName').textContent=this.files.length?this.files[0].name:'No file chosen'"></label>
    <button onclick="uploadServerFile()">Upload</button>
   </div>
   <div id="serverUploadMsg" class="muted"></div>
@@ -595,7 +607,7 @@ async function refresh(){
   ['IP (Mac)',sys.macIp?esc(sys.macIp):'—'],
   ['Mac uptime',fmtUptime(sys.uptimeSeconds)],
   ['CybermanWatch',phoneD&&phoneD.version?('v'+phoneD.version):'—'],
-  ['Command Center','v'+(sys.version||'1.7.0')],
+  ['Command Center','v'+(sys.version||'1.7.1')],
   ['CybermanMac',s.mac.connected?('connected'+(s.mac.data&&s.mac.data.version?' v'+s.mac.data.version:'')):'<span class="warn">Not Connected</span>']]);
  /* settings prefill (never tokens) */
  if(s.settings){
@@ -662,9 +674,9 @@ async function loadServerFiles(){
   el.innerHTML='<div class="filelist">'+r.files.map(f=>{
    const img=/\.(jpe?g|png|gif|webp)$/i.test(f.name);
    const when=f.modified?new Date(f.modified*1000).toLocaleString():'';
-   return '<div class="filerow">'+(img?'<img alt="" loading="lazy" src="/api/ui/server/download?thumb=1&name='+encodeURIComponent(f.name)+'">':'')+
-    '<span class="fname" title="'+esc(f.name)+'">'+esc(f.name)+'</span>'+
-    '<span class="fmeta">'+fmtBytes(f.size)+(when?' · '+esc(when):'')+'</span>'+
+   return '<div class="filerow">'+(img?'<img alt="" loading="lazy" src="/api/ui/server/download?thumb=1&name='+encodeURIComponent(f.name)+'">':'<span></span>')+
+    '<span class="ftext"><span class="fname" title="'+esc(f.name)+'">'+esc(f.name)+'</span>'+
+    '<span class="fmeta">'+fmtBytes(f.size)+(when?' · '+esc(when):'')+'</span></span>'+
     '<a class="save" href="/api/ui/server/download?name='+encodeURIComponent(f.name)+'">Download</a></div>';
   }).join('')+'</div>';
  }catch(e){el.innerHTML='<span class="bad">Not connected</span> — CybermanServer unreachable.'}
@@ -677,7 +689,7 @@ async function uploadServerFile(){
  try{
   const r=await j('/api/ui/server/upload',{method:'POST',body:fd});
   $('serverUploadMsg').textContent=r.ok?('Uploaded '+r.name+' ('+fmtBytes(r.size)+').'):('Error: '+(r.error||'upload failed'));
-  if(r.ok){addActivity('sys','Uploaded '+r.name+' to CybermanServer');inp.value='';loadServerFiles()}
+  if(r.ok){addActivity('sys','Uploaded '+r.name+' to CybermanServer');inp.value='';$('serverUploadName').textContent='No file chosen';loadServerFiles()}
  }catch(e){$('serverUploadMsg').textContent='Error: upload failed — CybermanServer unreachable.'}
 }
 loadServerFiles();
