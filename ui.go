@@ -1,6 +1,6 @@
 package main
 
-// Command Center web UI v1.5: polished dashboard layout matching Joseph's
+// Command Center web UI v1.5.1: polished dashboard layout matching Joseph's
 // mockup — left sidebar nav + connected-services checklist, top bar
 // with SYSTEM ONLINE pill + live clock, status strip (Phone / Watch /
 // Lights / Mac Agent), 3-column card grid (Phone, Phone Security
@@ -40,17 +40,17 @@ svg.ic.fill{fill:currentColor;stroke:none}
 .layout{display:flex;align-items:stretch}
 .sidebar{width:198px;flex:0 0 198px;border-right:1px solid var(--edge);background:linear-gradient(180deg,rgba(10,20,32,.75),rgba(6,12,20,.9));display:flex;flex-direction:column;position:sticky;top:65px;height:calc(100vh - 65px);overflow-y:auto}
 .nav{padding:12px 10px 6px;display:flex;flex-direction:column;gap:3px}
-.nav a{display:flex;align-items:center;gap:11px;color:var(--silver);text-decoration:none;padding:8px 12px;border-radius:11px;font-size:15px;border:1px solid transparent}
+.nav a{display:flex;align-items:center;gap:11px;color:var(--silver);text-decoration:none;padding:6px 12px;border-radius:11px;font-size:15px;border:1px solid transparent}
 .nav a:hover{background:rgba(44,232,213,.06)}
 .nav a.active{background:linear-gradient(90deg,rgba(44,232,213,.2),rgba(44,232,213,.05));border-color:rgba(44,232,213,.55);color:#eafffb;box-shadow:0 0 14px rgba(44,232,213,.18)}
 .nav a.active svg.ic{color:var(--teal)}
-.nav .sep{height:1px;background:var(--edge);margin:10px 4px}
-.scenic{margin-top:auto;position:relative;height:104px;flex:0 0 auto;overflow:hidden;background:linear-gradient(180deg,transparent 0%,rgba(10,40,60,.55) 45%,rgba(4,16,28,.95) 100%)}
-.scenic .moon{position:absolute;left:30px;top:16px;width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 38% 35%,#eafcff,#7fd8e8 55%,#2b7d96);box-shadow:0 0 34px 12px rgba(96,205,235,.45)}
-.scenic svg{position:absolute;left:0;right:0;bottom:0;width:100%;height:74px}
-.services{padding:11px 16px 14px;flex:0 0 auto;border-top:1px solid var(--edge);font-size:13.5px}
+.nav .sep{height:1px;background:var(--edge);margin:7px 4px}
+.scenic{margin-top:auto;position:relative;height:62px;min-height:0;flex:0 0 auto;overflow:hidden;background:linear-gradient(180deg,transparent 0%,rgba(10,40,60,.55) 45%,rgba(4,16,28,.95) 100%)}
+.scenic .moon{position:absolute;left:30px;top:8px;width:28px;height:28px;border-radius:50%;background:radial-gradient(circle at 38% 35%,#eafcff,#7fd8e8 55%,#2b7d96);box-shadow:0 0 34px 12px rgba(96,205,235,.45)}
+.scenic svg{position:absolute;left:0;right:0;bottom:0;width:100%;height:44px}
+.services{padding:9px 16px 11px;flex:0 0 auto;border-top:1px solid var(--edge);font-size:13.5px}
 .services .ver{color:var(--muted);margin-bottom:9px}
-.services .svc{display:flex;align-items:center;gap:8px;padding:3.5px 0;color:var(--silver)}
+.services .svc{display:flex;align-items:center;gap:8px;padding:2.5px 0;color:var(--silver)}
 .services .svc .st{margin-left:auto;font-weight:700}
 .services .dot{width:8px;height:8px;border-radius:50%;background:#4a5a6c;flex:0 0 auto}
 .services .dot.on{background:var(--green);box-shadow:0 0 7px var(--green)}
@@ -71,12 +71,16 @@ main{flex:1;min-width:0;padding:14px 18px 26px;max-width:1720px;margin:0 auto;wi
 .batt{display:inline-block;width:30px;height:15px;border:1.6px solid var(--muted);border-radius:4px;position:relative;vertical-align:-2px}
 .batt:after{content:"";position:absolute;right:-5px;top:3px;width:3px;height:7px;background:var(--muted);border-radius:2px}
 .batt i{position:absolute;left:1.5px;top:1.5px;bottom:1.5px;border-radius:2px;background:var(--green)}
-/* cards */
-.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;grid-auto-flow:dense;align-items:start}
-#card-music{grid-column:span 2;background:radial-gradient(560px 240px at 18% 0%,rgba(44,232,213,.1),transparent 60%),linear-gradient(165deg,var(--card),var(--card2))}
-#card-activity{grid-column:span 2}
-.camrow{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
-@media(max-width:820px){.camrow{grid-template-columns:minmax(0,1fr)}}
+/* cards: hero row (music+phone), camera row, then masonry columns
+   so shorter cards never leave row-height gaps under them */
+.herorow{display:grid;grid-template-columns:minmax(0,1.62fr) minmax(0,1fr);gap:14px;margin-bottom:14px;align-items:stretch}
+#card-music{background:radial-gradient(560px 240px at 18% 0%,rgba(44,232,213,.1),transparent 60%),linear-gradient(165deg,var(--card),var(--card2))}
+.camrow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:stretch;margin-bottom:14px}
+.masonry{columns:2;column-gap:14px}
+.masonry>.card{break-inside:avoid;-webkit-column-break-inside:avoid;display:inline-block;width:100%;margin-bottom:14px;vertical-align:top}
+@media(min-width:1520px){.masonry{columns:3}}
+@media(max-width:1080px){.herorow{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:820px){.camrow{grid-template-columns:minmax(0,1fr)}.masonry{columns:1}}
 .card{background:linear-gradient(165deg,rgba(44,232,213,.035),transparent 45%),linear-gradient(165deg,var(--card),var(--card2));border:1px solid var(--edge);border-radius:16px;padding:14px 16px;box-shadow:0 10px 28px rgba(0,0,0,.38);min-width:0;scroll-margin-top:100px}
 .card.cam{border-color:rgba(44,232,213,.38)}
 .card h2{margin:0 0 10px;font-size:13.5px;letter-spacing:2.2px;color:var(--silver);display:flex;align-items:center;gap:9px;font-weight:700}
@@ -127,7 +131,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
 .armedtxt{color:var(--red);font-weight:700}
 /* music player */
 .player{display:flex;gap:16px;align-items:center}
-.art{width:96px;height:96px;border-radius:14px;flex:0 0 auto;border:1px solid var(--edge);background:radial-gradient(circle at 50% 42%,rgba(44,232,213,.28),transparent 55%),linear-gradient(160deg,#1a2838,#0c141f);display:flex;align-items:center;justify-content:center;overflow:hidden}
+.art{width:118px;height:118px;border-radius:14px;flex:0 0 auto;border:1px solid var(--edge);background:radial-gradient(circle at 50% 42%,rgba(44,232,213,.28),transparent 55%),linear-gradient(160deg,#1a2838,#0c141f);display:flex;align-items:center;justify-content:center;overflow:hidden}
 .art img{width:100%;height:100%;object-fit:cover}
 .track{min-width:0;flex:1}
 .track .artist{color:var(--silver);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -148,9 +152,12 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
 .volrow .pct{width:44px;text-align:right;font-size:13.5px}
 .artistrow{display:flex;gap:8px;align-items:center}
 .artistrow input{flex:1}
-.lyrics{margin-top:10px;border-top:1px solid var(--edge);padding-top:8px}
+.musiccols{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,.82fr);gap:18px;align-items:start}
+.musicmain{min-width:0}
+.lyrics{border-left:1px solid var(--edge);padding-left:18px;min-width:0}
+@media(max-width:640px){.musiccols{grid-template-columns:minmax(0,1fr)}.lyrics{border-left:none;padding-left:0;border-top:1px solid var(--edge);padding-top:8px}}
 .lyrics h3{margin:0 0 7px;font-size:11.5px;letter-spacing:2.4px;color:var(--muted)}
-.lyricbox{max-height:126px;overflow-y:auto;padding-right:6px;font-size:14.5px;line-height:1.55}
+.lyricbox{max-height:262px;overflow-y:auto;padding-right:6px;font-size:14.5px;line-height:1.55}
 .lyricbox .line{color:var(--muted);padding:1px 6px;border-radius:6px}
 .lyricbox .line.cur{color:#eafffb;background:rgba(44,232,213,.16);font-weight:650}
 .lyricbox pre{font:14px -apple-system,Helvetica,Arial,sans-serif;color:var(--silver)}
@@ -189,9 +196,9 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
 .gauge .lab{font-size:11px;color:var(--muted);letter-spacing:1px}
 .gauge .num{font-size:16px;font-weight:700;line-height:1.1}
 .gauge .sub{font-size:12px;color:var(--muted);margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-@media(max-width:1280px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}#card-music{grid-column:1/-1}#card-activity{grid-column:auto}.tagline{display:none}}
+@media(max-width:1280px){.tagline{display:none}}
 @media(max-width:1020px){.strip{grid-template-columns:repeat(2,minmax(0,1fr))}.strip .scard{padding:9px 12px}}
-@media(max-width:820px){.grid{grid-template-columns:minmax(0,1fr)}#card-music,#card-activity{grid-column:auto}.sidebar{display:none}main{padding:12px}}
+@media(max-width:820px){.sidebar{display:none}main{padding:12px}}
 @media(max-width:560px){.strip{grid-template-columns:minmax(0,1fr)}}
 </style></head><body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -238,7 +245,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <span class="syspill off" id="sysPill"><span class="dot"></span><span id="sysPillTxt">CHECKING…</span></span>
   <span class="clock" id="clock"></span>
   <button class="iconbtn" title="Settings" onclick="goCard('card-settings')"><svg class="ic"><use href="#i-gear"/></svg></button>
-  <button class="iconbtn" title="About: Command Center v1.5.0 — localhost only, never port-forward" onclick="alert('Cyberman Command Center v1.5.0\nLocalhost only (127.0.0.1:8771). Never port-forward it, the phone API (8770), or CybermanServer (8000).')"><svg class="ic"><use href="#i-info"/></svg></button>
+  <button class="iconbtn" title="About: Command Center v1.5.1 — localhost only, never port-forward" onclick="alert('Cyberman Command Center v1.5.1\nLocalhost only (127.0.0.1:8771). Never port-forward it, the phone API (8770), or CybermanServer (8000).')"><svg class="ic"><use href="#i-info"/></svg></button>
  </div>
 </header>
 <div class="layout">
@@ -260,7 +267,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <svg viewBox="0 0 212 130" preserveAspectRatio="none"><path d="M0 130 40 62 78 96 118 44 160 88 212 52v78z" fill="#0a2236"/><path d="M0 130 26 92l14 20 12-26 18 34 16-22 20 32zM120 130l18-30 14 18 16-28 18 30 14-16 12 26z" fill="#04101c"/></svg>
  </div>
  <div class="services">
-  <div class="ver">Command Center <span id="ccVer">v1.5.0</span></div>
+  <div class="ver">Command Center <span id="ccVer">v1.5.1</span></div>
   <div class="svc"><span class="dot" id="svcDotAll"></span>Connected Services</div>
   <div class="svc">Phone<span class="st" id="svcPhone">—</span></div>
   <div class="svc">Lights<span class="st" id="svcLights">—</span></div>
@@ -275,8 +282,9 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <div class="scard"><svg class="ic"><use href="#i-bulb"/></svg><div><div class="t">Lights</div><div class="s off" id="stripLights"><span class="dot"></span>Checking…</div></div><div class="right" id="stripLightsPct"></div></div>
   <div class="scard"><svg class="ic"><use href="#i-laptop"/></svg><div><div class="t">Mac Agent</div><div class="s off" id="stripMac"><span class="dot"></span>Checking…</div></div><div class="right" id="stripMacHost"></div></div>
  </div>
-<div class="grid">
+<div class="herorow">
  <div class="card" id="card-music"><h2><svg class="ic"><use href="#i-music"/></svg>MUSIC</h2>
+  <div class="musiccols"><div class="musicmain">
   <div class="player">
    <div class="art" id="npArt"><svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#2ce8d5" stroke-width="1.4"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.6" fill="#2ce8d5" stroke="none"/><path d="M12 3a9 9 0 0 1 7.8 4.5M12 21a9 9 0 0 1-7.8-4.5" stroke-linecap="round"/></svg></div>
    <div class="track">
@@ -303,8 +311,21 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
    <input id="artist" placeholder="Play artist… e.g. Bob Dylan">
    <button onclick="playArtist()">Play artist</button>
   </div>
+  </div>
   <div class="lyrics"><h3>LYRICS</h3><div class="lyricbox" id="lyricBox"><span class="muted">Lyrics appear here when a song plays (via LRCLIB; only title/artist/album/duration are sent).</span></div></div>
+  </div>
  </div>
+ <div class="card" id="card-phone"><h2><svg class="ic"><use href="#i-phone"/></svg>PHONE<span class="sp"></span><span id="phonePill"></span></h2>
+  <div class="phonerow"><div class="phoneart" aria-hidden="true"></div><div class="kv" id="phoneKv"><b>Status</b><span class="muted">Checking…</span></div></div>
+  <div class="btnrow" style="margin-top:12px">
+   <button onclick="act('/api/ring')"><svg class="ic"><use href="#i-ring"/></svg>Ring</button>
+   <button onclick="phonePhoto(false)"><svg class="ic"><use href="#i-camera"/></svg>Rear photo</button>
+   <button onclick="phonePhoto(true)"><svg class="ic"><use href="#i-camera"/></svg>Front photo</button>
+   <button onclick="act('/api/battery')"><svg class="ic"><use href="#i-battery"/></svg>Battery</button>
+  </div>
+  <div id="photoOut"></div>
+  <div id="phoneDetails"></div></div>
+</div>
  <div class="camrow">
  <div class="card cam" id="card-cameras"><h2><svg class="ic"><use href="#i-camera"/></svg>PHONE SECURITY CAMERA<span class="sp"></span><span class="hstat" id="phonecamHstat"><span class="dot"></span>Checking…</span></h2>
   <div class="preview" id="phonecamPreview"><div class="ph" id="phonecamPh"><svg class="ic"><use href="#i-camera"/></svg>Live view off — press Live view</div><span class="livebadge"><span class="dot"></span>LIVE</span><span class="stamp" id="phonecamStamp"></span></div>
@@ -335,16 +356,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <div id="maccamOut"></div>
   <div class="note">Mac webcam motion buzzes your watch with a snapshot; snapshots save in ~/.cyberman-command-center/snapshots and CybermanServer. Green camera light stays on while armed/previewing. Needs ffmpeg: <b>sudo port install ffmpeg</b> (MacPorts). First use may ask Camera permission — System Settings → Privacy &amp; Security → Camera.</div></div>
  </div>
- <div class="card" id="card-phone"><h2><svg class="ic"><use href="#i-phone"/></svg>PHONE<span class="sp"></span><span id="phonePill"></span></h2>
-  <div class="phonerow"><div class="phoneart" aria-hidden="true"></div><div class="kv" id="phoneKv"><b>Status</b><span class="muted">Checking…</span></div></div>
-  <div class="btnrow" style="margin-top:12px">
-   <button onclick="act('/api/ring')"><svg class="ic"><use href="#i-ring"/></svg>Ring</button>
-   <button onclick="phonePhoto(false)"><svg class="ic"><use href="#i-camera"/></svg>Rear photo</button>
-   <button onclick="phonePhoto(true)"><svg class="ic"><use href="#i-camera"/></svg>Front photo</button>
-   <button onclick="act('/api/battery')"><svg class="ic"><use href="#i-battery"/></svg>Battery</button>
-  </div>
-  <div id="photoOut"></div>
-  <div id="phoneDetails"></div></div>
+<div class="masonry">
  <div class="card" id="card-lights"><h2><svg class="ic"><use href="#i-bulb"/></svg>LIGHTS<span class="sp"></span><span id="lightsPill"></span></h2>
   <div class="lightrow">
    <div class="bulb off" id="bulbVisual"><div class="glass"></div><div class="base"></div></div>
@@ -558,7 +570,7 @@ async function refresh(){
   ['IP (Mac)',sys.macIp?esc(sys.macIp):'—'],
   ['Mac uptime',fmtUptime(sys.uptimeSeconds)],
   ['CybermanWatch',phoneD&&phoneD.version?('v'+phoneD.version):'—'],
-  ['Command Center','v'+(sys.version||'1.5.0')],
+  ['Command Center','v'+(sys.version||'1.5.1')],
   ['CybermanMac',s.mac.connected?('connected'+(s.mac.data&&s.mac.data.version?' v'+s.mac.data.version:'')):'<span class="warn">Not Connected</span>']]);
  /* settings prefill (never tokens) */
  if(s.settings){
