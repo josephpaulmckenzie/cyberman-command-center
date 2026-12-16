@@ -124,8 +124,8 @@ func TestRenderUIStampsSingleVersionEverywhere(t *testing.T) {
 			t.Fatalf("rendered UI missing %q", want)
 		}
 	}
-	if ccVersion != "1.8.4" {
-		t.Fatalf("ccVersion = %q, want 1.8.4", ccVersion)
+	if ccVersion != "1.8.5" {
+		t.Fatalf("ccVersion = %q, want 1.8.5", ccVersion)
 	}
 	if !strings.Contains(artworkUA, "CybermanCommandCenter/"+ccVersion) {
 		t.Fatalf("artworkUA %q does not derive from ccVersion", artworkUA)
@@ -183,8 +183,8 @@ func TestCameraCardsNoExplanatoryTextLiveViewNaming(t *testing.T) {
 	if strings.Contains(cameras, `class="note"`) {
 		t.Fatal("camera cards still contain an explanatory .note paragraph")
 	}
-	if ccVersion != "1.8.4" {
-		t.Fatalf("ccVersion = %q, want 1.8.4", ccVersion)
+	if ccVersion != "1.8.5" {
+		t.Fatalf("ccVersion = %q, want 1.8.5", ccVersion)
 	}
 }
 
@@ -261,7 +261,34 @@ func TestCameraStatusOneLinerDetailsRealButtons(t *testing.T) {
 		idx(`onclick="macPreview(true)"`) < idx(`id="macRecentAlerts"`)) {
 		t.Fatal("Mac Live view button / Recent alerts strip placement wrong")
 	}
-	if ccVersion != "1.8.4" {
-		t.Fatalf("ccVersion = %q, want 1.8.4", ccVersion)
+	if ccVersion != "1.8.5" {
+		t.Fatalf("ccVersion = %q, want 1.8.5", ccVersion)
+	}
+}
+
+// v1.8.5: Reply button on each Texts message; exact sender
+// address held apart from displayed masked/name label, explicit
+// confirmation before send, Clear drops the reply target.
+func TestTextsReplyPerMessage(t *testing.T) {
+	for _, want := range []string{
+		`class="replybtn"`, `onclick="replyTo('+i+')"`, `>Reply</button>`,
+		`function replyTo(i)`, `replyTarget={address:m.address,label:m.from}`,
+		`$('textMsg').placeholder='Reply to '+m.from`,
+		`scrollIntoView`, `$('textMsg').focus()`,
+		`id="replyBar"`, `onclick="clearReply()"`, `function clearReply()`,
+		`oninput="replyToEdited()"`, `function replyToEdited()`,
+		`m.replyDisabledReason`, `disabled title=`,
+		`confirm('Send text to '+label+'?`,
+		`act('/api/texts/send',{to:to,message:$('textMsg').value,confirmed:true})`,
+	} {
+		if !strings.Contains(uiHTML, want) {
+			t.Fatalf("uiHTML missing %q", want)
+		}
+	}
+	if strings.Contains(uiHTML, "addActivity('text','Text sent to '") {
+		t.Fatal("activity log must not record recipient")
+	}
+	if ccVersion != "1.8.5" {
+		t.Fatalf("ccVersion = %q, want 1.8.5", ccVersion)
 	}
 }
