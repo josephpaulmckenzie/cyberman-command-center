@@ -235,6 +235,8 @@ func main() {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, uiHTML)
 	})
+	mux.HandleFunc("/icon.jpg", handleIcon)
+	mux.HandleFunc("/favicon.png", handleFavicon)
 	mux.HandleFunc("/api/ui/status", s.handleStatus)
 	mux.HandleFunc("/api/ui/settings", s.handleSettings)
 	mux.HandleFunc("/api/ui/phone/action", s.handlePhoneAction)
