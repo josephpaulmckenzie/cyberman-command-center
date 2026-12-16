@@ -319,3 +319,31 @@ func TestCaptureAttemptsNative720First(t *testing.T) {
 		t.Fatalf("first attempt must be native 720p scaled: %s", joined)
 	}
 }
+
+func TestAwakeHoldLifecycle(t *testing.T) {
+	c := newMacCamera()
+	starts, stops := 0, 0
+	c.awakeStart = func() error { starts++; return nil }
+	c.awakeStop = func() { stops++ }
+	// Preview alone does not hold the Mac awake.
+	c.setPreview(true)
+	if starts != 0 || c.status()["awakeHeld"] != false {
+		t.Fatalf("preview held awake: starts=%d status=%v", starts, c.status())
+	}
+	c.setPreview(false)
+	// Arm starts the hold (even if capture can't start in this VM).
+	c.setArmed(true)
+	if starts != 1 || c.status()["awakeHeld"] != true {
+		t.Fatalf("arm didn't hold awake: starts=%d status=%v", starts, c.status())
+	}
+	if c.status()["awakeNote"] != awakeNoteText {
+		t.Fatalf("awakeNote = %v", c.status()["awakeNote"])
+	}
+	// Re-arm is idempotent; disarm releases exactly once.
+	c.setArmed(true)
+	c.setArmed(false)
+	c.setArmed(false)
+	if starts != 1 || stops != 1 || c.status()["awakeHeld"] != false {
+		t.Fatalf("lifecycle starts=%d stops=%d status=%v", starts, stops, c.status())
+	}
+}

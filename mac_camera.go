@@ -266,6 +266,15 @@ type macCamera struct {
 	prev   []int
 	lastSm time.Time
 
+	// Idle-sleep assertion while armed (v1.6.1): caffeinate -i
+	// keeps the system awake so capture/motion keep running, but
+	// the display may still sleep (no -d). Released on disarm;
+	// caffeinate -w <our pid> also ends it if this process exits.
+	awakeHeld  bool
+	awakeCmd   *exec.Cmd
+	awakeStart func() error // fakes in tests
+	awakeStop  func()
+
 	// injected side effects (wired in newServer; fakes in tests)
 	notify       func(text string, jpeg []byte) error
 	saveSnapshot func(name string, jpeg []byte) (string, error)
@@ -297,6 +306,10 @@ func (c *macCamera) status() map[string]any {
 		"alertCount":  c.alertCount,
 		"lastError":   c.lastError,
 		"lastNote":    c.lastNote,
+		"awakeHeld":   c.awakeHeld,
+	}
+	if c.awakeHeld {
+		st["awakeNote"] = awakeNoteText
 	}
 	if !c.frameAt.IsZero() {
 		st["frameAtMs"] = c.frameAt.UnixMilli()
@@ -327,7 +340,69 @@ func (c *macCamera) setPreview(on bool) string {
 	return c.reconcile()
 }
 
+const awakeNoteText = "Mac kept awake while armed; screen can sleep"
+
+// syncAwakeLocked starts/stops the idle-sleep assertion to match
+// armed intent. Caller must NOT hold c.mu (process spawn).
+func (c *macCamera) syncAwake() {
+	c.mu.Lock()
+	want := c.armed
+	held := c.awakeHeld
+	c.mu.Unlock()
+	if want && !held {
+		start := c.awakeStart
+		if start == nil {
+			start = c.startCaffeinate
+		}
+		if err := start(); err != nil {
+			c.mu.Lock()
+			c.lastError = "couldn't keep Mac awake (caffeinate): " + err.Error()
+			c.mu.Unlock()
+			return
+		}
+		c.mu.Lock()
+		c.awakeHeld = true
+		c.mu.Unlock()
+	}
+	if !want && held {
+		stop := c.awakeStop
+		if stop == nil {
+			stop = c.stopCaffeinate
+		}
+		stop()
+		c.mu.Lock()
+		c.awakeHeld = false
+		c.mu.Unlock()
+	}
+}
+
+// startCaffeinate runs `caffeinate -i -w <pid>`: prevent idle
+// system sleep only (display may sleep), auto-exit with us.
+func (c *macCamera) startCaffeinate() error {
+	cmd := exec.Command("caffeinate", "-i", "-w",
+		strconv.Itoa(os.Getpid()))
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.awakeCmd = cmd
+	c.mu.Unlock()
+	go func() { _ = cmd.Wait() }() // reap
+	return nil
+}
+
+func (c *macCamera) stopCaffeinate() {
+	c.mu.Lock()
+	cmd := c.awakeCmd
+	c.awakeCmd = nil
+	c.mu.Unlock()
+	if cmd != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+}
+
 func (c *macCamera) reconcile() string {
+	c.syncAwake()
 	c.mu.Lock()
 	want := c.armed || c.preview
 	running := c.running

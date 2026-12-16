@@ -1,6 +1,6 @@
 package main
 
-// Command Center web UI v1.6.0: strict 3-column equal grid matching
+// Command Center web UI v1.6.1: strict 3-column equal grid matching
 // Joseph's mockup — rows [Phone|Phone Security Camera|Mac Camera]
 // [Music|Lights|Texts] [Clipboard|Spark|Mac Agent]
 // [Settings|Live Activity|System Status], slim sidebar with scenic
@@ -242,7 +242,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <span class="syspill off" id="sysPill"><span class="dot"></span><span id="sysPillTxt">CHECKING…</span></span>
   <span class="clock" id="clock"></span>
   <button class="iconbtn" title="Settings" onclick="goCard('card-settings')"><svg class="ic"><use href="#i-gear"/></svg></button>
-  <button class="iconbtn" title="About: Command Center v1.6.0 — localhost only, never port-forward" onclick="alert('Cyberman Command Center v1.6.0\nLocalhost only (127.0.0.1:8771). Never port-forward it, the phone API (8770), or CybermanServer (8000).')"><svg class="ic"><use href="#i-info"/></svg></button>
+  <button class="iconbtn" title="About: Command Center v1.6.1 — localhost only, never port-forward" onclick="alert('Cyberman Command Center v1.6.1\nLocalhost only (127.0.0.1:8771). Never port-forward it, the phone API (8770), or CybermanServer (8000).')"><svg class="ic"><use href="#i-info"/></svg></button>
  </div>
 </header>
 <div class="layout">
@@ -264,7 +264,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <svg viewBox="0 0 212 130" preserveAspectRatio="none"><path d="M0 130 40 62 78 96 118 44 160 88 212 52v78z" fill="#0a2236"/><path d="M0 130 26 92l14 20 12-26 18 34 16-22 20 32zM120 130l18-30 14 18 16-28 18 30 14-16 12 26z" fill="#04101c"/></svg>
  </div>
  <div class="services">
-  <div class="ver">Command Center <span id="ccVer">v1.6.0</span></div>
+  <div class="ver">Command Center <span id="ccVer">v1.6.1</span></div>
   <div class="svc"><span class="dot" id="svcDotAll"></span>Connected Services</div>
   <div class="svc">Phone<span class="st" id="svcPhone">—</span></div>
   <div class="svc">Lights<span class="st" id="svcLights">—</span></div>
@@ -291,7 +291,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <div id="photoOut"></div>
   <div id="phoneDetails"></div></div>
  <div class="card cam" id="card-cameras"><h2><svg class="ic"><use href="#i-camera"/></svg>PHONE SECURITY CAMERA<span class="sp"></span><span class="hstat" id="phonecamHstat"><span class="dot"></span>Checking…</span></h2>
-  <div class="preview" id="phonecamPreview"><div class="ph" id="phonecamPh"><svg class="ic"><use href="#i-camera"/></svg>Live view off — press Live view</div><span class="livebadge"><span class="dot"></span>LIVE</span><span class="stamp" id="phonecamStamp"></span></div>
+  <div class="preview" id="phonecamPreview"><div class="ph" id="phonecamPh"><svg class="ic"><use href="#i-camera"/></svg>Live view off — press Live rear or Live front</div><span class="livebadge"><span class="dot"></span>LIVE</span><span class="stamp" id="phonecamStamp"></span></div>
   <div id="phonecam" class="muted">Checking…</div>
   <div class="btnrow">
    <button class="danger" onclick="phoneCamArm(false)"><svg class="ic"><use href="#i-power"/></svg>Arm rear</button>
@@ -299,11 +299,12 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
    <button onclick="phoneCamDisarm()">Disarm</button>
   </div>
   <div class="btnrow">
-   <button onclick="phoneLive(true)"><svg class="ic fill"><use href="#i-play"/></svg>Live view</button>
-   <button onclick="phoneLive(false)"><svg class="ic fill"><use href="#i-stop"/></svg>Stop live</button>
+   <button onclick="phoneLiveStart(false)"><svg class="ic fill"><use href="#i-play"/></svg>Live rear</button>
+   <button onclick="phoneLiveStart(true)"><svg class="ic fill"><use href="#i-play"/></svg>Live front</button>
+   <button onclick="phoneLiveStop()"><svg class="ic fill"><use href="#i-stop"/></svg>Stop live</button>
   </div>
   <div id="phonecamOut"></div>
-  <div class="note">Armed = motion buzzes your watch with a snapshot (max 1/min), saved to CybermanServer. Keep the phone plugged in; Android shows the camera dot. Live view is home-Wi-Fi only.</div></div>
+  <div class="note">Armed = motion buzzes your watch with a snapshot (max 1/min), saved to CybermanServer. Keep the phone plugged in; Android shows the camera dot. Live rear/front picks the viewing camera without changing the armed camera; viewing the other camera pauses motion until Stop live. Live view is home-Wi-Fi only.</div></div>
  <div class="card cam" id="card-maccamera"><h2><svg class="ic"><use href="#i-camera"/></svg>MAC CAMERA<span class="sp"></span><span class="hstat" id="maccamHstat"><span class="dot"></span>Checking…</span></h2>
   <div class="preview" id="maccamPreview"><div class="ph" id="maccamPh"><svg class="ic"><use href="#i-camera"/></svg>Preview off — press Preview</div><span class="livebadge"><span class="dot"></span>LIVE</span><span class="stamp" id="maccamStamp"></span></div>
   <div id="maccam" class="muted">Checking…</div>
@@ -317,7 +318,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   </div>
   <button class="wide" onclick="macSnapshot()"><svg class="ic"><use href="#i-save"/></svg>Save snapshot (.jpg)</button>
   <div id="maccamOut"></div>
-  <div class="note">Mac webcam motion buzzes your watch with a snapshot; snapshots save in ~/.cyberman-command-center/snapshots and CybermanServer. Green camera light stays on while armed/previewing. Needs ffmpeg: <b>sudo port install ffmpeg</b> (MacPorts). First use may ask Camera permission — System Settings → Privacy &amp; Security → Camera.</div></div>
+  <div class="note">Mac webcam motion buzzes your watch with a snapshot; snapshots save in ~/.cyberman-command-center/snapshots and CybermanServer. Green camera light stays on while armed/previewing. Mac kept awake while armed; screen can sleep. Needs ffmpeg: <b>sudo port install ffmpeg</b> (MacPorts). First use may ask Camera permission — System Settings → Privacy &amp; Security → Camera.</div></div>
  <div class="card" id="card-music"><h2><svg class="ic"><use href="#i-music"/></svg>MUSIC</h2>
   <div class="musiccols"><div class="musicmain">
   <div class="player">
@@ -563,7 +564,7 @@ async function refresh(){
   ['IP (Mac)',sys.macIp?esc(sys.macIp):'—'],
   ['Mac uptime',fmtUptime(sys.uptimeSeconds)],
   ['CybermanWatch',phoneD&&phoneD.version?('v'+phoneD.version):'—'],
-  ['Command Center','v'+(sys.version||'1.6.0')],
+  ['Command Center','v'+(sys.version||'1.6.1')],
   ['CybermanMac',s.mac.connected?('connected'+(s.mac.data&&s.mac.data.version?' v'+s.mac.data.version:'')):'<span class="warn">Not Connected</span>']]);
  /* settings prefill (never tokens) */
  if(s.settings){
@@ -593,28 +594,28 @@ function sendPhoneClip(){act('/api/clipboard',{text:$('clipText').value})}
 async function saveSettings(){const r=await j('/api/ui/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phoneHost:$('phoneHost').value,phoneToken:$('phoneToken').value,macHost:$('macHost').value,macToken:$('macToken').value,serverHost:$('serverHost').value,macCameraDevice:parseInt($('macCameraDevice').value||'0',10)||0})});$('setMsg').textContent=r.ok?'Saved.':'Error: '+r.error;if(r.ok)addActivity('settings','Settings saved');$('phoneToken').value='';$('macToken').value='';refresh()}
 function reconnectMac(){addActivity('mac','Mac Agent reconnect check');refresh()}
 /* cameras */
-function camStatusText(c){if(!c)return 'unknown';let t=c.armed?'ARMED':'Off';if(c.live)t+=' · live';t+=' · '+(c.front?'front':'rear')+' · alerts '+(c.alertCount||0);if(c.lastMotionAtMs)t+=' · last motion '+new Date(c.lastMotionAtMs).toLocaleTimeString();if(c.lastError)t+=' · ⚠ '+c.lastError;if(c.lastAlertNote)t+=' · '+c.lastAlertNote;return t}
+function camStatusText(c){if(!c)return 'unknown';let t=c.armed?'ARMED':'Off';const armedF=c.armedFacing||(c.armedFront?'front':'rear');const liveF=c.liveFacing||(c.liveFront?'front':'rear');if(c.armed)t+=' · '+armedF;if(c.live)t+=' · live '+liveF;if(c.motionPaused)t+=' · motion paused (viewing other camera)';if(!c.armed&&!c.live)t+=' · '+(c.front?'front':'rear');t+=' · alerts '+(c.alertCount||0);if(c.lastMotionAtMs)t+=' · last motion '+new Date(c.lastMotionAtMs).toLocaleTimeString();if(c.lastError)t+=' · ⚠ '+c.lastError;if(c.lastAlertNote)t+=' · '+c.lastAlertNote;return t}
 function hstat(id,armed,live,alerts){
  const el=$(id);
  el.className='hstat'+(armed?' armed':'');
  el.innerHTML='<span class="dot"></span>'+(armed?'ARMED':live?'Live':'Off')+' · Alerts '+(alerts||0);
 }
 function renderPhoneCam(s){const el=$('phonecam');if(!s.phone.connected){el.innerHTML='<span class="bad">Phone not connected</span> — '+esc(s.phone.reason);hstat('phonecamHstat',false,false,0);return}const c=s.phone.data&&s.phone.data.camera;hstat('phonecamHstat',!!(c&&c.armed),!!(c&&c.live),c?c.alertCount:0);el.innerHTML=c?('<span class="'+(c.armed?'armedtxt':'ok')+'">'+esc(camStatusText(c))+'</span>'):'Update CybermanWatch to v2.0.0 for the security camera.'}
-function renderMacCam(c){const el=$('maccam');if(!c){el.textContent='Checking…';return}hstat('maccamHstat',!!c.armed,!!c.preview,c.alertCount);let t=c.armed?'ARMED':'Off';if(c.preview)t+=' · preview';if(c.running)t+=' · camera on';if(c.deviceName)t+=' · '+c.deviceName+' ['+c.deviceIndex+']';t+=' · alerts '+(c.alertCount||0);if(c.lastMotionAtMs)t+=' · last motion '+new Date(c.lastMotionAtMs).toLocaleTimeString();if(c.lastNote)t+=' · '+c.lastNote;el.innerHTML='<span class="'+(c.armed?'armedtxt':'ok')+'">'+esc(t)+'</span>'+(c.lastError?'<div class="bad">'+esc(c.lastError)+'</div>':'')}
+function renderMacCam(c){const el=$('maccam');if(!c){el.textContent='Checking…';return}hstat('maccamHstat',!!c.armed,!!c.preview,c.alertCount);let t=c.armed?'ARMED':'Off';if(c.preview)t+=' · preview';if(c.running)t+=' · camera on';if(c.deviceName)t+=' · '+c.deviceName+' ['+c.deviceIndex+']';t+=' · alerts '+(c.alertCount||0);if(c.lastMotionAtMs)t+=' · last motion '+new Date(c.lastMotionAtMs).toLocaleTimeString();if(c.awakeHeld)t+=' · Mac kept awake while armed; screen can sleep';if(c.lastNote)t+=' · '+c.lastNote;el.innerHTML='<span class="'+(c.armed?'armedtxt':'ok')+'">'+esc(t)+'</span>'+(c.lastError?'<div class="bad">'+esc(c.lastError)+'</div>':'')}
 async function phoneCam(path,body){const r=await j('/api/ui/phone/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path,body:body||{}})});if(!r.ok)log(r);refresh();return r}
 function phoneCamArm(front){addActivity('camera','Phone camera arm '+(front?'front':'rear'));phoneCam('/api/camera/arm',{front:!!front})}
 function phoneCamDisarm(){addActivity('camera','Phone camera disarm');phoneCam('/api/camera/disarm',{})}
 let phoneLiveTimer=null;
 function stampNow(){const d=new Date();return d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})+'  '+d.toLocaleTimeString()}
-async function phoneLive(on){
+async function phoneLiveStart(front){
  const prev=$('phonecamPreview');
- if(!on){if(phoneLiveTimer)clearInterval(phoneLiveTimer);phoneLiveTimer=null;await phoneCam('/api/camera/stop',{});$('phonecamOut').innerHTML='';prev.classList.remove('live');const img=prev.querySelector('img');if(img)img.remove();$('phonecamPh').style.display='';return}
- addActivity('camera','Phone live view started');
- const r=await phoneCam('/api/camera/start',{front:false});if(!r.ok)return;
+ addActivity('camera','Phone live view started ('+(front?'front':'rear')+')');
+ const r=await phoneCam('/api/camera/start',{facing:front?'front':'rear',front:!!front});if(!r.ok)return;
  if(phoneLiveTimer)clearInterval(phoneLiveTimer);
  const tick=async()=>{const f=await j('/api/ui/phone/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:'/api/camera/frame',body:{}})});if(f.ok&&f.frameBase64){const src='data:image/jpeg;base64,'+f.frameBase64;let img=prev.querySelector('img');if(!img){img=document.createElement('img');img.alt='Phone live view';prev.insertBefore(img,prev.firstChild)}$('phonecamPh').style.display='none';img.src=src;prev.classList.add('live');$('phonecamStamp').textContent=stampNow();const name='phone-live-'+new Date().toISOString().replace(/[:.]/g,'-')+'.jpg';$('phonecamOut').innerHTML='<a class="save" download="'+name+'" href="'+src+'">Save snapshot (.jpg)</a>';if(f.camera)renderPhoneCam({phone:{connected:true,data:{camera:f.camera}}})}};
  tick();phoneLiveTimer=setInterval(tick,400);
 }
+async function phoneLiveStop(){const prev=$('phonecamPreview');if(phoneLiveTimer)clearInterval(phoneLiveTimer);phoneLiveTimer=null;await phoneCam('/api/camera/stop',{});$('phonecamOut').innerHTML='';prev.classList.remove('live');const img=prev.querySelector('img');if(img)img.remove();$('phonecamPh').style.display=''}
 async function macCam(path,body){const r=await j(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});if(!r.ok&&r.error)log(r.error);renderMacCam(r.macCamera);refresh();return r}
 function macCamArm(on){addActivity('camera','Mac camera '+(on?'arm':'disarm'));macCam('/api/ui/maccamera/arm',{on:!!on})}
 let macPreviewTimer=null;
