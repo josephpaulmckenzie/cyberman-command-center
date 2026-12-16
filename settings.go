@@ -23,12 +23,15 @@ type Settings struct {
 	ServerHost      string `json:"serverHost"` // iPhone CybermanServer
 	ServerPort      int    `json:"serverPort"` // 8000
 	MacCameraDevice int    `json:"macCameraDevice"`
+	// v1.8.7 Mac camera motion sensitivity: low|medium|high.
+	MacCameraSensitivity string `json:"macCameraSensitivity"`
 }
 
 func defaultSettings() Settings {
 	return Settings{
 		PhonePort: 8770, MacHost: "127.0.0.1", MacPort: 8765, UIPort: 8771,
 		ServerHost: "192.168.254.82", ServerPort: 8000, MacCameraDevice: 0,
+		MacCameraSensitivity: "medium",
 	}
 }
 
@@ -78,6 +81,11 @@ func (s Settings) withDefaults() Settings {
 	if s.MacCameraDevice < 0 {
 		s.MacCameraDevice = 0
 	}
+	if v, ok := parseSensitivity(s.MacCameraSensitivity); ok {
+		s.MacCameraSensitivity = v
+	} else {
+		s.MacCameraSensitivity = "medium"
+	}
 	return s
 }
 
@@ -119,7 +127,17 @@ func (st *settingsStore) update(in Settings) error {
 	if in.MacCameraDevice >= 0 {
 		st.s.MacCameraDevice = in.MacCameraDevice
 	}
+	// Only a valid sensitivity replaces the stored one, so the
+	// Settings form (which does not send it) cannot wipe it.
+	if v, ok := parseSensitivity(in.MacCameraSensitivity); ok {
+		st.s.MacCameraSensitivity = v
+	}
 	st.s = st.s.withDefaults()
+	return st.writeLocked()
+}
+
+// writeLocked persists settings 0600. Caller holds st.mu.
+func (st *settingsStore) writeLocked() error {
 	if err := os.MkdirAll(filepath.Dir(st.path), 0o700); err != nil {
 		return err
 	}
@@ -130,6 +148,16 @@ func (st *settingsStore) update(in Settings) error {
 	return os.WriteFile(st.path, data, 0o600)
 }
 
+// setMacCameraSensitivity persists only the sensitivity (v1.8.7),
+// leaving every other setting (tokens, device index) untouched.
+func (st *settingsStore) setMacCameraSensitivity(v string) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.s.MacCameraSensitivity = v
+	st.s = st.s.withDefaults()
+	return st.writeLocked()
+}
+
 // publicView is what the UI may see: tokens masked to set/unset.
 func (s Settings) publicView() map[string]any {
 	return map[string]any{
@@ -137,6 +165,7 @@ func (s Settings) publicView() map[string]any {
 		"macHost": s.MacHost, "macPort": s.MacPort, "macTokenSet": s.MacToken != "",
 		"uiPort":     s.UIPort,
 		"serverHost": s.ServerHost, "serverPort": s.ServerPort,
-		"macCameraDevice": s.MacCameraDevice,
+		"macCameraDevice":      s.MacCameraDevice,
+		"macCameraSensitivity": s.MacCameraSensitivity,
 	}
 }

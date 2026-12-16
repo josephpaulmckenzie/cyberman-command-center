@@ -208,9 +208,37 @@ func changedFraction(prev, cur []int, pixelDelta int) float64 {
 	return float64(changed) / float64(len(prev))
 }
 
+// Motion sensitivity (v1.8.7): same thresholds as the phone's
+// Sensitivity enum (CybermanWatch SecurityCamera.kt) —
+// low 40/0.06, medium 28/0.025, high 18/0.01. Medium is exactly
+// the old hardcoded behavior, so the default changes nothing.
+func parseSensitivity(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "low", "medium", "high":
+		return strings.ToLower(strings.TrimSpace(raw)), true
+	}
+	return "", false
+}
+
+func sensitivityThresholds(sens string) (pixelDelta int, fraction float64) {
+	switch sens {
+	case "low":
+		return 40, 0.06
+	case "high":
+		return 18, 0.01
+	default: // medium
+		return 28, 0.025
+	}
+}
+
+func isMotionWith(prev, cur []int, sens string) bool {
+	delta, fraction := sensitivityThresholds(sens)
+	return changedFraction(prev, cur, delta) >= fraction
+}
+
 func isMotion(prev, cur []int) bool {
 	// Medium sensitivity, matching the phone default.
-	return changedFraction(prev, cur, 28) >= 0.025
+	return isMotionWith(prev, cur, "medium")
 }
 
 // motionGate: 2 consecutive motion samples to alert, 60s cooldown.
@@ -246,6 +274,9 @@ type macCamera struct {
 
 	armed   bool // motion alerts on
 	preview bool // live preview wanted (local UI)
+	// sensitivity: low|medium|high (v1.8.7, persisted in
+	// settings, applied live in processFrame).
+	sensitivity string
 	// LAN preview session (v1.8.2, phone dashboard live view):
 	// auto-expires so a phone that vanishes can't hold the Mac
 	// camera (and green light) on forever.
@@ -253,7 +284,7 @@ type macCamera struct {
 	lanPreviewUntil time.Time
 	lanPreviewGen   int
 	lanPreviewTTL   time.Duration // tests shorten
-	running bool // ffmpeg capture process alive
+	running         bool          // ffmpeg capture process alive
 
 	ffmpegPath string
 	deviceIdx  int
@@ -291,14 +322,16 @@ type macCamera struct {
 
 func newMacCamera() *macCamera {
 	return &macCamera{
-		deviceIdx: -1,
-		gate:      motionGate{cooldownMs: 60_000, needed: 2},
+		deviceIdx:   -1,
+		sensitivity: "medium",
+		gate:        motionGate{cooldownMs: 60_000, needed: 2},
 	}
 }
 
 func (c *macCamera) status() map[string]any {
 	if c == nil {
-		return map[string]any{"armed": false, "running": false}
+		return map[string]any{"armed": false, "running": false,
+			"sensitivity": "medium"}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -315,6 +348,7 @@ func (c *macCamera) status() map[string]any {
 		"lastError":   c.lastError,
 		"lastNote":    c.lastNote,
 		"awakeHeld":   c.awakeHeld,
+		"sensitivity": c.sensitivityLocked(),
 	}
 	if c.awakeHeld {
 		st["awakeNote"] = awakeNoteText
@@ -342,6 +376,31 @@ func (c *macCamera) setArmed(on bool) string {
 	}
 	c.mu.Unlock()
 	return c.reconcile()
+}
+
+// sensitivityLocked: stored value or medium. Caller holds c.mu,
+// except status() which already does.
+func (c *macCamera) sensitivityLocked() string {
+	if v, ok := parseSensitivity(c.sensitivity); ok {
+		return v
+	}
+	return "medium"
+}
+
+// setSensitivity applies live (v1.8.7): next sampled frame uses
+// the new thresholds; gate/prev reset so a half-counted alert
+// under the old setting cannot fire under the new one. Caller
+// validates + persists (handler). Invalid values are ignored.
+func (c *macCamera) setSensitivity(sens string) {
+	v, ok := parseSensitivity(sens)
+	if !ok {
+		return
+	}
+	c.mu.Lock()
+	c.sensitivity = v
+	c.prev = nil
+	c.gate = motionGate{cooldownMs: 60_000, needed: 2}
+	c.mu.Unlock()
 }
 
 func (c *macCamera) setPreview(on bool) string {
@@ -706,7 +765,9 @@ func (c *macCamera) processFrame(jpegBytes []byte, now time.Time) {
 		c.mu.Unlock()
 		return // baseline frame only
 	}
-	alert := c.gate.feed(isMotion(prev, grid), now.UnixMilli())
+	alert := c.gate.feed(
+		isMotionWith(prev, grid, c.sensitivityLocked()),
+		now.UnixMilli())
 	if alert {
 		c.lastMotion = now
 		c.alertCount++
@@ -855,6 +916,42 @@ func (s *server) handleMacCameraArm(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"ok": errText == "", "error": errText,
 		"macCamera": s.macCam.status(),
+	})
+}
+
+// handleMacCameraSensitivity (v1.8.7): POST
+// {"sensitivity":"low|medium|high"} from the local UI or the LAN
+// endpoint (phone dashboard). Strict validation — bogus/missing
+// is 400 and changes nothing. Persists to settings (0600) so it
+// survives restart, then applies live.
+func (s *server) handleMacCameraSensitivity(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]any{
+			"ok": false, "error": "POST only"})
+		return
+	}
+	var req struct {
+		Sensitivity string `json:"sensitivity"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	sens, ok := parseSensitivity(req.Sensitivity)
+	if !ok {
+		writeJSON(w, 400, map[string]any{
+			"ok":    false,
+			"error": `sensitivity must be "low", "medium", or "high"`})
+		return
+	}
+	if s.settings != nil {
+		if err := s.settings.setMacCameraSensitivity(sens); err != nil {
+			writeJSON(w, 500, map[string]any{
+				"ok":    false,
+				"error": "couldn't save sensitivity: " + err.Error()})
+			return
+		}
+	}
+	s.macCam.setSensitivity(sens)
+	writeJSON(w, 200, map[string]any{
+		"ok": true, "macCamera": s.macCam.status(),
 	})
 }
 

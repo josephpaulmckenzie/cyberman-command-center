@@ -10,12 +10,12 @@ import (
 )
 
 func TestPhonePathAllowlist(t *testing.T) {
-	for _, p := range []string{"/api/status", "/api/lights", "/api/lights/status", "/api/texts/send", "/api/clips"} {
+	for _, p := range []string{"/api/status", "/api/lights", "/api/lights/status", "/api/texts/send", "/api/clips", "/api/camera/arm", "/api/camera/sensitivity"} {
 		if !phonePathAllowed(p) {
 			t.Errorf("expected allowed: %s", p)
 		}
 	}
-	for _, p := range []string{"/api/shell", "/api/fs/delete", "/etc/passwd", "/api/lightsX", ""} {
+	for _, p := range []string{"/api/shell", "/api/fs/delete", "/etc/passwd", "/api/lightsX", "/api/cameraX", ""} {
 		if phonePathAllowed(p) {
 			t.Errorf("expected blocked: %s", p)
 		}

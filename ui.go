@@ -235,6 +235,10 @@ button.raheadbtn{margin:0;padding:5px 14px;border-radius:999px;font-size:12.5px;
 button.camdetailsbtn{margin:0;padding:5px 14px;border-radius:999px;font-size:13px;flex:0 0 auto}
 .camdetails{border:1px solid var(--edge);border-radius:10px;padding:9px 11px;margin:0 0 9px;font-size:13px;color:var(--muted);line-height:1.55;overflow-wrap:anywhere}
 .camdetails[hidden]{display:none}
+.segrow{display:flex;align-items:center;gap:6px;margin:2px 0 6px}
+.seglabel{color:var(--muted);font-size:13px;font-weight:600;flex:0 0 auto}
+button.segbtn{flex:1;margin:0;padding:6px 4px;border-radius:999px;font-size:13.5px}
+button.segbtn.on{background:var(--teal);color:#04211c;border-color:var(--teal);font-weight:700;box-shadow:0 0 12px rgba(44,232,213,.35)}
 .camdetails b{color:var(--silver);font-weight:600}
 .raviewall{margin:0;padding:5px 14px;border-radius:999px;font-size:13px}
 .rastrip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
@@ -381,6 +385,7 @@ button.camdetailsbtn{margin:0;padding:5px 14px;border-radius:999px;font-size:13p
    <button type="button" onclick="phoneLiveStart(true)"><svg class="ic fill"><use href="#i-play"/></svg>Live front</button>
    <button type="button" onclick="phoneLiveStop()"><svg class="ic fill"><use href="#i-stop"/></svg>Stop live</button>
   </div>
+  <div class="segrow" role="group" aria-label="Phone camera sensitivity"><span class="seglabel">Sensitivity</span><button type="button" class="segbtn" id="phoneSens-low" aria-pressed="false" onclick="phoneCamSensitivity('low')">Low</button><button type="button" class="segbtn" id="phoneSens-medium" aria-pressed="false" onclick="phoneCamSensitivity('medium')">Medium</button><button type="button" class="segbtn" id="phoneSens-high" aria-pressed="false" onclick="phoneCamSensitivity('high')">High</button></div>
   <div id="phonecamOut"></div>
   <div class="recentalerts" id="phoneRecentAlerts"><div class="rahead"><button type="button" class="raheadbtn" onclick="openAlertHistory('phone')">Recent alerts</button><button type="button" class="raviewall" onclick="openAlertHistory('phone')">View all</button></div><div class="rastrip" id="phoneAlertStrip"><span class="muted">Loading…</span></div></div></div>
  <div class="card cam" id="card-maccamera"><h2><svg class="ic"><use href="#i-camera"/></svg>MAC CAMERA<span class="sp"></span><span class="hstat" id="maccamHstat"><span class="dot"></span>Checking…</span></h2>
@@ -395,6 +400,7 @@ button.camdetailsbtn{margin:0;padding:5px 14px;border-radius:999px;font-size:13p
    <button type="button" onclick="macPreview(true)"><svg class="ic fill"><use href="#i-play"/></svg>Live view</button>
    <button type="button" onclick="macPreview(false)"><svg class="ic fill"><use href="#i-stop"/></svg>Stop live</button>
   </div>
+  <div class="segrow" role="group" aria-label="Mac camera sensitivity"><span class="seglabel">Sensitivity</span><button type="button" class="segbtn" id="macSens-low" aria-pressed="false" onclick="macCamSensitivity('low')">Low</button><button type="button" class="segbtn" id="macSens-medium" aria-pressed="false" onclick="macCamSensitivity('medium')">Medium</button><button type="button" class="segbtn" id="macSens-high" aria-pressed="false" onclick="macCamSensitivity('high')">High</button></div>
   <button type="button" class="wide" onclick="macSnapshot()"><svg class="ic"><use href="#i-save"/></svg>Save snapshot (.jpg)</button>
   <div id="maccamOut"></div>
   <div class="recentalerts" id="macRecentAlerts"><div class="rahead"><button type="button" class="raheadbtn" onclick="openAlertHistory('mac')">Recent alerts</button><button type="button" class="raviewall" onclick="openAlertHistory('mac')">View all</button></div><div class="rastrip" id="macAlertStrip"><span class="muted">Loading…</span></div></div></div>
@@ -898,10 +904,20 @@ function hstat(id,armed,live,alerts){
  el.className='hstat'+(armed?' armed':'');
  el.innerHTML='<span class="dot"></span>'+(armed?'Armed':live?'Live':'Off')+' • Alerts '+(alerts||0);
 }
+function setSeg(prefix,current,enabled){
+ ['low','medium','high'].forEach(v=>{
+  const b=$(prefix+'Sens-'+v);if(!b)return;
+  const on=(current||'').toLowerCase()===v;
+  b.classList.toggle('on',on);
+  b.setAttribute('aria-pressed',on?'true':'false');
+  b.disabled=!enabled;
+ });
+}
 function renderPhoneCam(s){
  const el=$('phonecam');
  if(!s.phone.connected){
   el.innerHTML='<span class="bad">Not connected</span>';
+  setSeg('phone',null,false);
   hstat('phonecamHstat',false,false,0);
   setCamDetails('phone',[['Reason',s.phone.reason||'Phone not connected']]);
   return;
@@ -909,10 +925,12 @@ function renderPhoneCam(s){
  const c=s.phone.data&&s.phone.data.camera;
  hstat('phonecamHstat',!!(c&&c.armed),!!(c&&c.live),c?c.alertCount:0);
  if(!c){
+  setSeg('phone',null,false);
   el.textContent='Camera not available';
   setCamDetails('phone',[['Update','Update CybermanWatch to v2.0.0 for the security camera.']]);
   return;
  }
+ setSeg('phone',c.sensitivity,true);
  el.innerHTML='<span class="'+(c.armed?'armedtxt':'ok')+'">'+esc(phoneCamSummary(c))+'</span>';
  setCamDetails('phone',[
   ['Camera',(c.armed?(c.armedFacing||(c.armedFront?'front':'rear')):c.live?(c.liveFacing||(c.liveFront?'front':'rear')):(c.front?'front':'rear'))+(c.sessionRunning?' · session running':'')],
@@ -924,12 +942,14 @@ function renderPhoneCam(s){
 }
 function renderMacCam(c){
  const el=$('maccam');
- if(!c){el.textContent='Checking…';return}
+ if(!c){setSeg('mac',null,false);el.textContent='Checking…';return}
+ setSeg('mac',c.sensitivity,true);
  hstat('maccamHstat',!!c.armed,!!c.preview,c.alertCount);
  el.innerHTML='<span class="'+(c.armed?'armedtxt':'ok')+'">'+esc(macCamSummary(c))+'</span>';
  setCamDetails('mac',[
   ['Camera',c.deviceName?(c.deviceName+' ['+c.deviceIndex+']'):''],
   ['State',(c.running?'Camera on':'Camera off')+(c.preview?' · live view on':'')+(c.lanPreview?' · phone live view on':'')],
+  ['Motion',c.sensitivity?('Sensitivity '+c.sensitivity):''],
   ['Mac awake',c.awakeHeld?(c.awakeNote||'Mac kept awake while armed; screen can sleep'):''],
   ['Last motion',c.lastMotionAtMs?new Date(c.lastMotionAtMs).toLocaleString():''],
   ['Last alert',c.lastNote||''],
@@ -940,6 +960,7 @@ function renderMacCam(c){
 async function phoneCam(path,body){const r=await j('/api/ui/phone/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path,body:body||{}})});if(!r.ok)log(r);refresh();return r}
 function phoneCamArm(front){addActivity('camera','Phone camera arm '+(front?'front':'rear'));phoneCam('/api/camera/arm',{front:!!front})}
 function phoneCamDisarm(){addActivity('camera','Phone camera disarm');phoneCam('/api/camera/disarm',{})}
+function phoneCamSensitivity(v){addActivity('camera','Phone camera sensitivity '+v);setSeg('phone',v,true);phoneCam('/api/camera/sensitivity',{sensitivity:v})}
 let phoneLiveTimer=null;
 function stampNow(){const d=new Date();return d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})+'  '+d.toLocaleTimeString()}
 async function phoneLiveStart(front){
@@ -953,6 +974,7 @@ async function phoneLiveStart(front){
 async function phoneLiveStop(){const prev=$('phonecamPreview');if(phoneLiveTimer)clearInterval(phoneLiveTimer);phoneLiveTimer=null;await phoneCam('/api/camera/stop',{});$('phonecamOut').innerHTML='';prev.classList.remove('live');const img=prev.querySelector('img');if(img)img.remove();$('phonecamPh').style.display=''}
 async function macCam(path,body){const r=await j(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});if(!r.ok&&r.error)log(r.error);renderMacCam(r.macCamera);refresh();return r}
 function macCamArm(on){addActivity('camera','Mac camera '+(on?'arm':'disarm'));macCam('/api/ui/maccamera/arm',{on:!!on})}
+function macCamSensitivity(v){addActivity('camera','Mac camera sensitivity '+v);setSeg('mac',v,true);macCam('/api/ui/maccamera/sensitivity',{sensitivity:v})}
 let macPreviewTimer=null;
 async function macPreview(on){
  const prev=$('maccamPreview');

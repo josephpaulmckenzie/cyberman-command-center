@@ -3,9 +3,9 @@ package main
 import (
 	"net"
 	"net/http"
-	"strconv"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -185,4 +185,68 @@ func TestListenLanCameraBindsIPv4(t *testing.T) {
 		t.Fatalf("dial tcp4: %v", err)
 	}
 	_ = conn.Close()
+}
+
+// v1.8.7 LAN sensitivity: same Mac-token auth + lockout guard,
+// POST only, strict validation, persists.
+func TestLanMacCameraSensitivity(t *testing.T) {
+	s := lanTestServer(t)
+	mux := s.lanMux()
+	path := "/api/lan/maccamera/sensitivity"
+	body := func() *strings.Reader {
+		return strings.NewReader(`{"sensitivity":"low"}`)
+	}
+	// No / wrong token -> 401, nothing changes.
+	for _, tok := range []string{"", "Bearer wrong-token"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", path, body())
+		if tok != "" {
+			req.Header.Set("Authorization", tok)
+		}
+		mux.ServeHTTP(rec, req)
+		if rec.Code != 401 {
+			t.Fatalf("token %q: got %d want 401", tok, rec.Code)
+		}
+	}
+	if got := s.macCam.status()["sensitivity"]; got != "medium" {
+		t.Fatalf("unauthenticated POST changed sensitivity: %v", got)
+	}
+	auth := func(req *http.Request) *http.Request {
+		req.Header.Set("Authorization", "Bearer test-mac-token")
+		return req
+	}
+	// GET with token -> 405.
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, auth(httptest.NewRequest("GET", path, nil)))
+	if rec.Code != 405 {
+		t.Fatalf("GET: got %d want 405", rec.Code)
+	}
+	// Bogus value with token -> 400.
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, auth(httptest.NewRequest("POST", path,
+		strings.NewReader(`{"sensitivity":"bogus"}`))))
+	if rec.Code != 400 {
+		t.Fatalf("bogus: got %d want 400 (%s)", rec.Code, rec.Body)
+	}
+	// Valid -> 200, live + persisted in settings.
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, auth(httptest.NewRequest("POST", path, body())))
+	if rec.Code != 200 ||
+		!strings.Contains(rec.Body.String(), `"sensitivity":"low"`) {
+		t.Fatalf("valid: %d %s", rec.Code, rec.Body)
+	}
+	if got := s.macCam.status()["sensitivity"]; got != "low" {
+		t.Fatalf("live sensitivity = %v, want low", got)
+	}
+	if got := s.settings.get().MacCameraSensitivity; got != "low" {
+		t.Fatalf("persisted sensitivity = %q, want low", got)
+	}
+	// Status route exposes it for the Android highlight.
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, auth(httptest.NewRequest(
+		"GET", "/api/lan/maccamera/status", nil)))
+	if rec.Code != 200 ||
+		!strings.Contains(rec.Body.String(), `"sensitivity":"low"`) {
+		t.Fatalf("status: %d %s", rec.Code, rec.Body)
+	}
 }

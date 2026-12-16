@@ -55,6 +55,17 @@ the phone (`POST /api/notify` — phone IP/token must be set above).
 Live view shows the live webcam; Save snapshot (.jpg) downloads the
 current frame and saves it on the Mac.
 
+**Motion sensitivity (v1.8.7):** both camera cards show
+**Sensitivity: Low / Medium / High** buttons (current value
+highlighted). Phone buttons set the phone camera via
+`POST /api/camera/sensitivity` (needs CybermanWatch v2.1.7; applies
+immediately, no re-arm). Mac buttons set the Mac camera
+(low 40/0.06, medium 28/0.025 — the previous hardcoded behavior,
+high 18/0.01, same thresholds as the phone), apply live, and
+persist in `~/.cyberman-command-center/config.json`. The Android
+dashboard Security Cameras card has the same controls for both
+cameras (Mac via the LAN endpoint on :8772).
+
 Mac camera requirements, honestly:
 - **ffmpeg** does the capturing (AVFoundation). Install with
   MacPorts: `sudo port install ffmpeg` (lands at

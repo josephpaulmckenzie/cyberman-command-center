@@ -124,8 +124,8 @@ func TestRenderUIStampsSingleVersionEverywhere(t *testing.T) {
 			t.Fatalf("rendered UI missing %q", want)
 		}
 	}
-	if ccVersion != "1.8.6" {
-		t.Fatalf("ccVersion = %q, want 1.8.6", ccVersion)
+	if ccVersion != "1.8.7" {
+		t.Fatalf("ccVersion = %q, want 1.8.7", ccVersion)
 	}
 	if !strings.Contains(artworkUA, "CybermanCommandCenter/"+ccVersion) {
 		t.Fatalf("artworkUA %q does not derive from ccVersion", artworkUA)
@@ -183,8 +183,8 @@ func TestCameraCardsNoExplanatoryTextLiveViewNaming(t *testing.T) {
 	if strings.Contains(cameras, `class="note"`) {
 		t.Fatal("camera cards still contain an explanatory .note paragraph")
 	}
-	if ccVersion != "1.8.6" {
-		t.Fatalf("ccVersion = %q, want 1.8.6", ccVersion)
+	if ccVersion != "1.8.7" {
+		t.Fatalf("ccVersion = %q, want 1.8.7", ccVersion)
 	}
 }
 
@@ -261,8 +261,8 @@ func TestCameraStatusOneLinerDetailsRealButtons(t *testing.T) {
 		idx(`onclick="macPreview(true)"`) < idx(`id="macRecentAlerts"`)) {
 		t.Fatal("Mac Live view button / Recent alerts strip placement wrong")
 	}
-	if ccVersion != "1.8.6" {
-		t.Fatalf("ccVersion = %q, want 1.8.6", ccVersion)
+	if ccVersion != "1.8.7" {
+		t.Fatalf("ccVersion = %q, want 1.8.7", ccVersion)
 	}
 }
 
@@ -288,8 +288,8 @@ func TestTextsReplyPerMessage(t *testing.T) {
 	if strings.Contains(uiHTML, "addActivity('text','Text sent to '") {
 		t.Fatal("activity log must not record recipient")
 	}
-	if ccVersion != "1.8.6" {
-		t.Fatalf("ccVersion = %q, want 1.8.6", ccVersion)
+	if ccVersion != "1.8.7" {
+		t.Fatalf("ccVersion = %q, want 1.8.7", ccVersion)
 	}
 }
 
@@ -314,7 +314,54 @@ func TestAlertLightboxPrevNext(t *testing.T) {
 			t.Fatalf("uiHTML missing %q", want)
 		}
 	}
-	if ccVersion != "1.8.6" {
-		t.Fatalf("ccVersion = %q, want 1.8.6", ccVersion)
+	if ccVersion != "1.8.7" {
+		t.Fatalf("ccVersion = %q, want 1.8.7", ccVersion)
+	}
+}
+
+// v1.8.7: visible Low/Medium/High segmented sensitivity controls
+// in BOTH camera cards (not only Details), highlighted from
+// status, wired to phone proxy + local Mac endpoint.
+func TestSensitivitySegmentedControlsV187(t *testing.T) {
+	for _, want := range []string{
+		`aria-label="Phone camera sensitivity"`,
+		`aria-label="Mac camera sensitivity"`,
+		`id="phoneSens-low"`, `id="phoneSens-medium"`,
+		`id="phoneSens-high"`,
+		`id="macSens-low"`, `id="macSens-medium"`,
+		`id="macSens-high"`,
+		`onclick="phoneCamSensitivity('low')"`,
+		`onclick="phoneCamSensitivity('medium')"`,
+		`onclick="phoneCamSensitivity('high')"`,
+		`onclick="macCamSensitivity('low')"`,
+		`onclick="macCamSensitivity('medium')"`,
+		`onclick="macCamSensitivity('high')"`,
+		`>Low</button>`, `>Medium</button>`, `>High</button>`,
+		`<span class="seglabel">Sensitivity</span>`,
+		`phoneCam('/api/camera/sensitivity',{sensitivity:v})`,
+		`macCam('/api/ui/maccamera/sensitivity',{sensitivity:v})`,
+		`setSeg('phone',c.sensitivity,true)`,
+		`setSeg('mac',c.sensitivity,true)`,
+		`setSeg('phone',null,false)`,
+		`button.segbtn.on{`,
+		`aria-pressed`,
+	} {
+		if !strings.Contains(uiHTML, want) {
+			t.Fatalf("uiHTML missing %q", want)
+		}
+	}
+	if ccVersion != "1.8.7" {
+		t.Fatalf("ccVersion = %q, want 1.8.7", ccVersion)
+	}
+	// Segmented rows live inside the camera cards, before the
+	// Recent alerts strips.
+	phoneSeg := strings.Index(uiHTML, `id="phoneSens-low"`)
+	phoneAlerts := strings.Index(uiHTML, `id="phoneRecentAlerts"`)
+	macSeg := strings.Index(uiHTML, `id="macSens-low"`)
+	macAlerts := strings.Index(uiHTML, `id="macRecentAlerts"`)
+	if !(0 < phoneSeg && phoneSeg < phoneAlerts &&
+		0 < macSeg && macSeg < macAlerts) {
+		t.Fatalf("segmented rows misplaced: phone %d/%d mac %d/%d",
+			phoneSeg, phoneAlerts, macSeg, macAlerts)
 	}
 }

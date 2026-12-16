@@ -346,3 +346,159 @@ func TestAwakeHoldLifecycle(t *testing.T) {
 		t.Fatalf("lifecycle starts=%d stops=%d status=%v", starts, stops, c.status())
 	}
 }
+
+// v1.8.7 sensitivity: thresholds mirror the phone enum, medium
+// is the old hardcoded 28/0.025.
+func TestMacSensitivityThresholds(t *testing.T) {
+	for sens, want := range map[string][2]any{
+		"low":    {40, 0.06},
+		"medium": {28, 0.025},
+		"high":   {18, 0.01},
+	} {
+		delta, fraction := sensitivityThresholds(sens)
+		if delta != want[0].(int) || fraction != want[1].(float64) {
+			t.Fatalf("%s thresholds = %d/%v, want %v",
+				sens, delta, fraction, want)
+		}
+	}
+	for raw, want := range map[string]string{
+		"low": "low", " Medium ": "medium", "HIGH": "high",
+	} {
+		if got, ok := parseSensitivity(raw); !ok || got != want {
+			t.Fatalf("parseSensitivity(%q) = %q,%v", raw, got, ok)
+		}
+	}
+	for _, raw := range []string{"", "bogus", "med", "2"} {
+		if _, ok := parseSensitivity(raw); ok {
+			t.Fatalf("parseSensitivity(%q) should fail", raw)
+		}
+	}
+	// Grid where a fraction of cells move by +/-d (mean shift 0).
+	moved := func(frac float64, d int) ([]int, []int) {
+		prev := make([]int, macGridW*macGridH)
+		cur := make([]int, macGridW*macGridH)
+		for i := range prev {
+			prev[i] = 120
+			cur[i] = 120
+		}
+		n := int(frac * float64(len(prev)))
+		for i := 0; i < n; i++ {
+			if i%2 == 0 {
+				cur[i] = 120 + d
+			} else {
+				cur[i] = 120 - d
+			}
+		}
+		return prev, cur
+	}
+	// 4% of cells move 30: medium+high fire, low does not.
+	prev, cur := moved(0.04, 30)
+	if isMotionWith(prev, cur, "low") ||
+		!isMotionWith(prev, cur, "medium") ||
+		!isMotionWith(prev, cur, "high") {
+		t.Fatal("4%/30 grid: want low=false medium=true high=true")
+	}
+	if isMotion(prev, cur) != isMotionWith(prev, cur, "medium") {
+		t.Fatal("isMotion must stay medium")
+	}
+	// 2% move 20: only high fires.
+	prev, cur = moved(0.02, 20)
+	if isMotionWith(prev, cur, "low") ||
+		isMotionWith(prev, cur, "medium") ||
+		!isMotionWith(prev, cur, "high") {
+		t.Fatal("2%/20 grid: want only high=true")
+	}
+	// 10% move 50: even low fires.
+	prev, cur = moved(0.10, 50)
+	if !isMotionWith(prev, cur, "low") {
+		t.Fatal("10%/50 grid: want low=true")
+	}
+}
+
+func TestMacSensitivityEndpointValidationAndPersist(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	settings, err := loadSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := settings.get().MacCameraSensitivity; got != "medium" {
+		t.Fatalf("default sensitivity = %q, want medium", got)
+	}
+	// Preserve token + device across a sensitivity save.
+	if err := settings.update(Settings{
+		MacToken: "sekret", MacCameraDevice: 1}); err != nil {
+		t.Fatal(err)
+	}
+	s := &server{settings: settings, macCam: newMacCamera()}
+	if got := s.macCam.status()["sensitivity"]; got != "medium" {
+		t.Fatalf("status sensitivity = %v, want medium", got)
+	}
+	post := func(body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		s.handleMacCameraSensitivity(rec, httptest.NewRequest(
+			"POST", "/api/ui/maccamera/sensitivity",
+			strings.NewReader(body)))
+		return rec
+	}
+	// Bogus / missing / empty -> 400, nothing changes.
+	for _, body := range []string{
+		`{"sensitivity":"bogus"}`, `{}`, `{"sensitivity":""}`,
+		`{"sensitivity":2}`, `not json`,
+	} {
+		if rec := post(body); rec.Code != 400 {
+			t.Fatalf("body %s: got %d want 400 (%s)",
+				body, rec.Code, rec.Body)
+		}
+	}
+	if got := s.macCam.status()["sensitivity"]; got != "medium" {
+		t.Fatalf("invalid POST changed sensitivity to %v", got)
+	}
+	// GET -> 405.
+	rec := httptest.NewRecorder()
+	s.handleMacCameraSensitivity(rec, httptest.NewRequest(
+		"GET", "/api/ui/maccamera/sensitivity", nil))
+	if rec.Code != 405 {
+		t.Fatalf("GET: got %d want 405", rec.Code)
+	}
+	// Valid -> 200, live status + persisted across reload, 0600.
+	rec = post(`{"sensitivity":"high"}`)
+	if rec.Code != 200 ||
+		!strings.Contains(rec.Body.String(), `"sensitivity":"high"`) {
+		t.Fatalf("valid POST: %d %s", rec.Code, rec.Body)
+	}
+	if got := s.macCam.status()["sensitivity"]; got != "high" {
+		t.Fatalf("live sensitivity = %v, want high", got)
+	}
+	reloaded, err := loadSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := reloaded.get()
+	if st.MacCameraSensitivity != "high" ||
+		st.MacToken != "sekret" || st.MacCameraDevice != 1 {
+		t.Fatalf("persisted settings wrong: %+v", st)
+	}
+	if fi, err := os.Stat(path); err != nil ||
+		fi.Mode().Perm() != 0o600 {
+		t.Fatalf("config mode = %v err=%v, want 0600",
+			fi.Mode().Perm(), err)
+	}
+	// Settings-form update (no sensitivity field) must not wipe it.
+	if err := reloaded.update(Settings{
+		PhoneHost: "192.168.1.50", MacCameraDevice: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.get().MacCameraSensitivity; got != "high" {
+		t.Fatalf("settings update wiped sensitivity: %q", got)
+	}
+	// Invalid stored value falls back to medium on load.
+	if err := os.WriteFile(path,
+		[]byte(`{"macCameraSensitivity":"bogus"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bad, _ := loadSettings(path)
+	if got := bad.get().MacCameraSensitivity; got != "medium" {
+		t.Fatalf("bogus stored sensitivity = %q, want medium", got)
+	}
+}

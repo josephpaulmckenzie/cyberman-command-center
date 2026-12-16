@@ -231,6 +231,7 @@ func main() {
 	s.macCam.saveSnapshot = saveSnapshotLocal
 	s.macCam.upload = s.uploadToServer
 	s.macCam.devicePref = func() int { return settings.get().MacCameraDevice }
+	s.macCam.setSensitivity(settings.get().MacCameraSensitivity)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -245,6 +246,7 @@ func main() {
 	mux.HandleFunc("/api/ui/clips", s.handleClips)
 	mux.HandleFunc("/api/ui/maccamera/status", s.handleMacCameraStatus)
 	mux.HandleFunc("/api/ui/maccamera/arm", s.handleMacCameraArm)
+	mux.HandleFunc("/api/ui/maccamera/sensitivity", s.handleMacCameraSensitivity)
 	mux.HandleFunc("/api/ui/maccamera/preview", s.handleMacCameraPreview)
 	mux.HandleFunc("/api/ui/maccamera/frame", s.handleMacCameraFrame)
 	mux.HandleFunc("/api/ui/maccamera/snapshot", s.handleMacCameraSnapshot)
