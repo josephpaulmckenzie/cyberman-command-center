@@ -2,7 +2,7 @@ package main
 
 // v1.8.1 LAN Mac-camera endpoint for the CybermanWatch Android
 // dashboard. The web UI stays localhost-only (127.0.0.1:8771); this
-// separate listener on :8772 serves ONLY the two Mac-camera routes
+// separate listener on :8772 serves ONLY the Mac-camera routes
 // below — no UI, no settings, no shell, no proxy.
 //
 // Auth: Bearer token = the CybermanMac pairing token, which the
@@ -12,6 +12,8 @@ package main
 
 import (
 	"crypto/subtle"
+	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -19,6 +21,23 @@ import (
 )
 
 const lanCameraPort = 8772
+
+// listenLanCamera binds the LAN endpoint explicitly on IPv4
+// 0.0.0.0 (v1.8.2 fix: on Joseph's Mac the listener showed up as
+// IPv6-only in lsof, so his phone's IPv4 connection was refused).
+// IPv6 [::] is added best-effort for dual-stack; IPv4 is required.
+func listenLanCamera(port int) ([]net.Listener, error) {
+	v4, err := net.Listen("tcp4", fmt.Sprintf("0.0.0.0:%d", port))
+	if err != nil {
+		return nil, err
+	}
+	listeners := []net.Listener{v4}
+	if v6, err := net.Listen("tcp6",
+		fmt.Sprintf("[::]:%d", port)); err == nil {
+		listeners = append(listeners, v6)
+	}
+	return listeners, nil
+}
 
 type lanAuth struct {
 	mu          sync.Mutex
@@ -81,6 +100,17 @@ func (s *server) lanMux() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/lan/maccamera/status",
 		guard(s.handleMacCameraStatus))
+	mux.HandleFunc("/api/lan/maccamera/preview",
+		guard(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				writeJSON(w, 405, map[string]any{
+					"ok": false, "error": "POST only"})
+				return
+			}
+			s.handleLanMacCameraPreview(w, r)
+		}))
+	mux.HandleFunc("/api/lan/maccamera/frame",
+		guard(s.handleLanMacCameraFrame))
 	mux.HandleFunc("/api/lan/maccamera/arm",
 		guard(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost {

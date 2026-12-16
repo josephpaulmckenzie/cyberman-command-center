@@ -1,6 +1,6 @@
 package main
 
-// Command Center web UI v1.8.1: strict 3-column equal grid matching
+// Command Center web UI v1.8.2: strict 3-column equal grid matching
 // Joseph's mockup — rows [Phone|Phone Security Camera|Mac Camera]
 // [Music|Lights|Texts] [Clipboard|Spark|Mac Agent]
 // [Settings|Live Activity|System Status], slim sidebar with scenic
@@ -263,7 +263,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
   <span class="syspill off" id="sysPill"><span class="dot"></span><span id="sysPillTxt">CHECKING…</span></span>
   <span class="clock" id="clock"></span>
   <button class="iconbtn" title="Settings" onclick="goCard('card-settings')"><svg class="ic"><use href="#i-gear"/></svg></button>
-  <button class="iconbtn" title="About: Command Center v1.8.1 — localhost only, never port-forward" onclick="alert('Cyberman Command Center v1.8.1\nUI localhost only (127.0.0.1:8771); Mac-camera LAN endpoint on 8772 needs your Mac token. Never port-forward any of it, the phone API (8770), or CybermanServer (8000).')"><svg class="ic"><use href="#i-info"/></svg></button>
+  <button class="iconbtn" title="About: Command Center v1.8.2 — localhost only, never port-forward" onclick="alert('Cyberman Command Center v1.8.2\nUI localhost only (127.0.0.1:8771); Mac-camera LAN endpoint on 8772 needs your Mac token. Never port-forward any of it, the phone API (8770), or CybermanServer (8000).')"><svg class="ic"><use href="#i-info"/></svg></button>
  </div>
 </header>
 <div class="layout">
@@ -287,7 +287,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
  </div>
  <div style="text-align:center;padding:10px 0 2px"><img src="/icon.jpg" alt="Cyberman" style="width:84px;height:84px;border-radius:18px;object-fit:cover;filter:drop-shadow(0 0 12px rgba(44,232,213,.5))"></div>
  <div class="services">
-  <div class="ver">Command Center <span id="ccVer">v1.8.1</span></div>
+  <div class="ver">Command Center <span id="ccVer">v1.8.2</span></div>
   <div class="svc"><span class="dot" id="svcDotAll"></span>Connected Services</div>
   <div class="svc">Phone<span class="st" id="svcPhone">—</span></div>
   <div class="svc">Lights<span class="st" id="svcLights">—</span></div>
@@ -608,7 +608,7 @@ async function refresh(){
   ['IP (Mac)',sys.macIp?esc(sys.macIp):'—'],
   ['Mac uptime',fmtUptime(sys.uptimeSeconds)],
   ['CybermanWatch',phoneD&&phoneD.version?('v'+phoneD.version):'—'],
-  ['Command Center','v'+(sys.version||'1.8.1')],
+  ['Command Center','v'+(sys.version||'1.8.2')],
   ['CybermanMac',s.mac.connected?('connected'+(s.mac.data&&s.mac.data.version?' v'+s.mac.data.version:'')):'<span class="warn">Not Connected</span>']]);
  /* settings prefill (never tokens) */
  if(s.settings){

@@ -245,7 +245,14 @@ type macCamera struct {
 	mu sync.Mutex
 
 	armed   bool // motion alerts on
-	preview bool // live preview wanted
+	preview bool // live preview wanted (local UI)
+	// LAN preview session (v1.8.2, phone dashboard live view):
+	// auto-expires so a phone that vanishes can't hold the Mac
+	// camera (and green light) on forever.
+	lanPreview      bool
+	lanPreviewUntil time.Time
+	lanPreviewGen   int
+	lanPreviewTTL   time.Duration // tests shorten
 	running bool // ffmpeg capture process alive
 
 	ffmpegPath string
@@ -297,7 +304,8 @@ func (c *macCamera) status() map[string]any {
 	defer c.mu.Unlock()
 	st := map[string]any{
 		"armed":       c.armed,
-		"preview":     c.preview,
+		"preview":     c.preview || c.lanPreview,
+		"lanPreview":  c.lanPreview,
 		"running":     c.running,
 		"ffmpegPath":  c.ffmpegPath,
 		"deviceIndex": c.deviceIdx,
@@ -310,6 +318,9 @@ func (c *macCamera) status() map[string]any {
 	}
 	if c.awakeHeld {
 		st["awakeNote"] = awakeNoteText
+	}
+	if c.lanPreview && !c.lanPreviewUntil.IsZero() {
+		st["previewExpiresAtMs"] = c.lanPreviewUntil.UnixMilli()
 	}
 	if !c.frameAt.IsZero() {
 		st["frameAtMs"] = c.frameAt.UnixMilli()
@@ -338,6 +349,65 @@ func (c *macCamera) setPreview(on bool) string {
 	c.preview = on
 	c.mu.Unlock()
 	return c.reconcile()
+}
+
+const defaultLanPreviewTTL = 90 * time.Second
+
+// setLanPreview starts/stops a phone live-view session. Starting
+// (or re-starting) arms a timer that stops it after the TTL unless
+// the phone keeps renewing by fetching frames (touchLanPreview).
+func (c *macCamera) setLanPreview(on bool) string {
+	c.mu.Lock()
+	c.lanPreview = on
+	c.lanPreviewGen++
+	gen := c.lanPreviewGen
+	ttl := c.lanPreviewTTL
+	if ttl <= 0 {
+		ttl = defaultLanPreviewTTL
+	}
+	if on {
+		c.lanPreviewUntil = time.Now().Add(ttl)
+	} else {
+		c.lanPreviewUntil = time.Time{}
+	}
+	c.mu.Unlock()
+	if on {
+		time.AfterFunc(ttl, func() { c.expireLanPreview(gen) })
+	}
+	return c.reconcile()
+}
+
+func (c *macCamera) expireLanPreview(gen int) {
+	c.mu.Lock()
+	if gen != c.lanPreviewGen || !c.lanPreview {
+		c.mu.Unlock()
+		return
+	}
+	if time.Now().Before(c.lanPreviewUntil) {
+		// Renewed by frame fetches; re-check at the new deadline.
+		wait := time.Until(c.lanPreviewUntil)
+		c.mu.Unlock()
+		time.AfterFunc(wait, func() { c.expireLanPreview(gen) })
+		return
+	}
+	c.lanPreview = false
+	c.lanPreviewUntil = time.Time{}
+	c.mu.Unlock()
+	_ = c.reconcile()
+}
+
+// touchLanPreview extends a live session while frames are fetched.
+func (c *macCamera) touchLanPreview() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.lanPreview {
+		return
+	}
+	ttl := c.lanPreviewTTL
+	if ttl <= 0 {
+		ttl = defaultLanPreviewTTL
+	}
+	c.lanPreviewUntil = time.Now().Add(ttl)
 }
 
 const awakeNoteText = "Mac kept awake while armed; screen can sleep"
@@ -404,7 +474,7 @@ func (c *macCamera) stopCaffeinate() {
 func (c *macCamera) reconcile() string {
 	c.syncAwake()
 	c.mu.Lock()
-	want := c.armed || c.preview
+	want := c.armed || c.preview || c.lanPreview
 	running := c.running
 	c.mu.Unlock()
 	if want && !running {
@@ -495,7 +565,7 @@ func (c *macCamera) captureLoop(ffmpeg string, deviceIdx, gen int) {
 			// It worked, then ended (disarm/stop kills it, or the
 			// camera went away). Only report if still wanted.
 			c.mu.Lock()
-			want := (c.armed || c.preview) && gen == c.gen
+			want := (c.armed || c.preview || c.lanPreview) && gen == c.gen
 			c.running = false
 			if want && c.lastError == "" {
 				c.lastError = "Mac camera stream ended" +
@@ -516,7 +586,7 @@ func (c *macCamera) captureLoop(ffmpeg string, deviceIdx, gen int) {
 		// No frames on this attempt: try the looser args, unless
 		// Joseph disarmed meanwhile.
 		c.mu.Lock()
-		want := (c.armed || c.preview) && gen == c.gen
+		want := (c.armed || c.preview || c.lanPreview) && gen == c.gen
 		c.mu.Unlock()
 		if !want {
 			return
@@ -812,6 +882,20 @@ func (s *server) handleMacCameraFrame(w http.ResponseWriter, r *http.Request) {
 		"frameAtMs":   at.UnixMilli(),
 		"macCamera":   s.macCam.status(),
 	})
+}
+
+// LAN preview handlers (v1.8.2): phone dashboard live view.
+func (s *server) handleLanMacCameraPreview(w http.ResponseWriter, r *http.Request) {
+	errText := s.macCam.setLanPreview(decodeOn(r))
+	writeJSON(w, 200, map[string]any{
+		"ok": errText == "", "error": errText,
+		"macCamera": s.macCam.status(),
+	})
+}
+
+func (s *server) handleLanMacCameraFrame(w http.ResponseWriter, r *http.Request) {
+	s.macCam.touchLanPreview()
+	s.handleMacCameraFrame(w, r)
 }
 
 func (s *server) handleMacCameraSnapshot(w http.ResponseWriter, r *http.Request) {

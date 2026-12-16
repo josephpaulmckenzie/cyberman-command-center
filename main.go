@@ -254,14 +254,26 @@ func main() {
 	mux.HandleFunc("/api/ui/lyrics", s.handleLyrics)
 	mux.HandleFunc("/api/ui/artwork", s.handleArtwork)
 
-	// v1.8.1: LAN Mac-camera endpoint for the Android dashboard
+	// v1.8.2: LAN Mac-camera endpoint for the Android dashboard
 	// (camera routes only, Mac-token auth — see lan.go).
 	go func() {
-		lanAddr := fmt.Sprintf("0.0.0.0:%d", lanCameraPort)
-		fmt.Println("Cyberman LAN camera endpoint:", lanAddr,
-			"(Mac-token auth, never port-forward)")
-		if err := http.ListenAndServe(lanAddr, s.lanMux()); err != nil {
+		// Explicit tcp4 0.0.0.0 (+ tcp6 best-effort): a plain
+		// ":8772" bind showed as IPv6-only on Joseph's Mac and
+		// his phone (IPv4) couldn't reach it.
+		listeners, err := listenLanCamera(lanCameraPort)
+		if err != nil {
 			fmt.Println("LAN camera endpoint unavailable:", err)
+			return
+		}
+		for _, ln := range listeners {
+			fmt.Println("Cyberman LAN camera endpoint:",
+				ln.Addr().String(),
+				"(Mac-token auth, never port-forward)")
+			go func(ln net.Listener) {
+				if err := http.Serve(ln, s.lanMux()); err != nil {
+					fmt.Println("LAN camera endpoint stopped:", err)
+				}
+			}(ln)
 		}
 	}()
 

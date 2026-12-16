@@ -1,7 +1,9 @@
 package main
 
 import (
+	"net"
 	"net/http"
+	"strconv"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -94,4 +96,93 @@ func TestLanAuthLockout(t *testing.T) {
 	if ok, _ := auth.check("secret", "secret"); !ok {
 		t.Fatal("after lockout expiry correct token should pass")
 	}
+}
+
+func TestLanPreviewFrameAndExpiry(t *testing.T) {
+	s := lanTestServer(t)
+	s.macCam.lanPreviewTTL = 3 * time.Second
+	// Avoid spawning ffmpeg/caffeinate in tests: preview reconcile
+	// will try startCapture; no ffmpeg in VM is fine (error text),
+	// but stub awake hooks anyway.
+	s.macCam.awakeStart = func() error { return nil }
+	s.macCam.awakeStop = func() {}
+	mux := s.lanMux()
+	auth := func(req *http.Request) *http.Request {
+		req.Header.Set("Authorization", "Bearer test-mac-token")
+		return req
+	}
+	// Preview/frame need auth.
+	for _, tc := range []struct{ method, path string }{
+		{"POST", "/api/lan/maccamera/preview"},
+		{"GET", "/api/lan/maccamera/frame"},
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path,
+			strings.NewReader(`{"on":true}`)))
+		if rec.Code != 401 {
+			t.Fatalf("%s %s no token: got %d want 401",
+				tc.method, tc.path, rec.Code)
+		}
+	}
+	// Start preview session.
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, auth(httptest.NewRequest(
+		"POST", "/api/lan/maccamera/preview",
+		strings.NewReader(`{"on":true}`))))
+	if rec.Code != 200 || !s.macCam.status()["lanPreview"].(bool) {
+		t.Fatalf("preview start: %d %s", rec.Code, rec.Body)
+	}
+	// Frame route answers (no frame yet is ok:false, still 200).
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, auth(httptest.NewRequest(
+		"GET", "/api/lan/maccamera/frame", nil)))
+	if rec.Code != 200 {
+		t.Fatalf("frame: got %d body %s", rec.Code, rec.Body)
+	}
+	// Auto-expire: no more frame fetches, session must end.
+	deadline := time.Now().Add(8 * time.Second)
+	for s.macCam.status()["lanPreview"].(bool) {
+		if time.Now().After(deadline) {
+			t.Fatal("lan preview did not auto-expire")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Explicit stop works too.
+	_ = s.macCam.setLanPreview(true)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, auth(httptest.NewRequest(
+		"POST", "/api/lan/maccamera/preview",
+		strings.NewReader(`{"on":false}`))))
+	if rec.Code != 200 || s.macCam.status()["lanPreview"].(bool) {
+		t.Fatalf("preview stop: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestListenLanCameraBindsIPv4(t *testing.T) {
+	listeners, err := listenLanCamera(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		for _, ln := range listeners {
+			_ = ln.Close()
+		}
+	}()
+	// First listener must be explicit IPv4 0.0.0.0 — regression:
+	// Joseph's Mac showed IPv6-only *:8772 and his phone (IPv4)
+	// was refused.
+	addr, ok := listeners[0].Addr().(*net.TCPAddr)
+	if !ok || addr.IP == nil || addr.IP.To4() == nil ||
+		!addr.IP.IsUnspecified() {
+		t.Fatalf("first listener addr = %v, want 0.0.0.0 IPv4",
+			listeners[0].Addr())
+	}
+	// And it must accept an IPv4 connection.
+	conn, err := net.Dial("tcp4",
+		net.JoinHostPort("127.0.0.1",
+			strconv.Itoa(addr.Port)))
+	if err != nil {
+		t.Fatalf("dial tcp4: %v", err)
+	}
+	_ = conn.Close()
 }
