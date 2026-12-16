@@ -1,0 +1,114 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+)
+
+// Settings persisted at ~/.cyberman-command-center/config.json (0600).
+// Tokens are secrets: never logged, never returned to the UI in full.
+type Settings struct {
+	PhoneHost  string `json:"phoneHost"` // Moto G LAN IP/hostname
+	PhonePort  int    `json:"phonePort"` // CybermanWatch phone API (v1.9 spec)
+	PhoneToken string `json:"phoneToken"`
+	MacHost    string `json:"macHost"` // CybermanMac agent (usually 127.0.0.1)
+	MacPort    int    `json:"macPort"` // 8765
+	MacToken   string `json:"macToken"`
+	UIPort     int    `json:"uiPort"` // local web UI port
+}
+
+func defaultSettings() Settings {
+	return Settings{PhonePort: 8770, MacHost: "127.0.0.1", MacPort: 8765, UIPort: 8771}
+}
+
+type settingsStore struct {
+	mu   sync.Mutex
+	path string
+	s    Settings
+}
+
+func configDir() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".cyberman-command-center")
+}
+
+func loadSettings(path string) (*settingsStore, error) {
+	st := &settingsStore{path: path, s: defaultSettings()}
+	data, err := os.ReadFile(path)
+	if err == nil {
+		_ = json.Unmarshal(data, &st.s)
+		st.s = st.s.withDefaults()
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	return st, nil
+}
+
+func (s Settings) withDefaults() Settings {
+	d := defaultSettings()
+	if s.PhonePort == 0 {
+		s.PhonePort = d.PhonePort
+	}
+	if s.MacHost == "" {
+		s.MacHost = d.MacHost
+	}
+	if s.MacPort == 0 {
+		s.MacPort = d.MacPort
+	}
+	if s.UIPort == 0 {
+		s.UIPort = d.UIPort
+	}
+	return s
+}
+
+func (st *settingsStore) get() Settings {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.s
+}
+
+// update merges non-empty fields; token fields only change when a new
+// non-empty value is supplied (UI never echoes stored tokens back).
+func (st *settingsStore) update(in Settings) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if strings.TrimSpace(in.PhoneHost) != "" {
+		st.s.PhoneHost = strings.TrimSpace(in.PhoneHost)
+	}
+	if in.PhonePort != 0 {
+		st.s.PhonePort = in.PhonePort
+	}
+	if in.PhoneToken != "" {
+		st.s.PhoneToken = in.PhoneToken
+	}
+	if strings.TrimSpace(in.MacHost) != "" {
+		st.s.MacHost = strings.TrimSpace(in.MacHost)
+	}
+	if in.MacPort != 0 {
+		st.s.MacPort = in.MacPort
+	}
+	if in.MacToken != "" {
+		st.s.MacToken = in.MacToken
+	}
+	st.s = st.s.withDefaults()
+	if err := os.MkdirAll(filepath.Dir(st.path), 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(st.s, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(st.path, data, 0o600)
+}
+
+// publicView is what the UI may see: tokens masked to set/unset.
+func (s Settings) publicView() map[string]any {
+	return map[string]any{
+		"phoneHost": s.PhoneHost, "phonePort": s.PhonePort, "phoneTokenSet": s.PhoneToken != "",
+		"macHost": s.MacHost, "macPort": s.MacPort, "macTokenSet": s.MacToken != "",
+		"uiPort": s.UIPort,
+	}
+}

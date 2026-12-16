@@ -1,0 +1,191 @@
+// Cyberman Command Center — Mac-side control panel for phone/watch/lights.
+//
+// Pure-Go (stdlib only) so it cross-compiles to darwin/amd64 from any
+// machine: serves a dark Cyberman web UI on 127.0.0.1 only, polls the
+// CybermanMac agent (works today) and the CybermanWatch phone API
+// (CybermanWatch v1.9 phone API, DESIGN.md) with graceful
+// offline states. A native menu-bar shell needs cgo/Cocoa and must be
+// built on a Mac — see DESIGN.md "Menu-bar shell".
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+type server struct {
+	settings *settingsStore
+	clips    *clipStore
+}
+
+func (s *server) phoneClient() *apiClient {
+	st := s.settings.get()
+	return newClient(st.PhoneHost, st.PhonePort, st.PhoneToken)
+}
+func (s *server) macClient() *apiClient {
+	st := s.settings.get()
+	return newClient(st.MacHost, st.MacPort, st.MacToken)
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	st := s.settings.get()
+	phone := section{Connected: false, Reason: "phone IP not set — add it in Settings (enable the API in CybermanWatch, Command Center card)"}
+	lights := section{Connected: false, Reason: "lights route through the phone API; AiDot app still works meanwhile"}
+	if strings.TrimSpace(st.PhoneHost) != "" {
+		phone = fetchSection(s.phoneClient(), "/api/status")
+		if phone.Connected {
+			lights = fetchSection(s.phoneClient(), "/api/lights/status")
+		} else {
+			lights.Reason = "phone not connected"
+		}
+	}
+	mac := section{Connected: false, Reason: "agent token not set — add it in Settings"}
+	if st.MacToken != "" {
+		mac = fetchSection(s.macClient(), "/api/status")
+	}
+	writeJSON(w, 200, map[string]any{"phone": phone, "mac": mac, "lights": lights, "settings": st.publicView()})
+}
+
+// Allowlisted phone-API proxy: Command Center can drive every spec'd
+// endpoint, without becoming an open LAN proxy.
+var phoneAllowPrefixes = []string{
+	"/api/status", "/api/battery", "/api/ring", "/api/photo",
+	"/api/lights", "/api/music", "/api/texts", "/api/clipboard",
+	"/api/clips", "/api/spark",
+}
+
+func phonePathAllowed(p string) bool {
+	for _, pre := range phoneAllowPrefixes {
+		if p == pre || strings.HasPrefix(p, pre+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *server) handlePhoneAction(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path string         `json:"path"`
+		Body map[string]any `json:"body"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !phonePathAllowed(req.Path) {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "path not allowed"})
+		return
+	}
+	st := s.settings.get()
+	if strings.TrimSpace(st.PhoneHost) == "" {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": "phone IP not set — add it in Settings (enable the API in CybermanWatch, Command Center card)"})
+		return
+	}
+	// Record outgoing clips in local history.
+	if req.Path == "/api/clipboard" {
+		if t, ok := req.Body["text"].(string); ok {
+			s.clips.add(t, "phone")
+		}
+	}
+	data, err := s.phoneClient().post(req.Path, req.Body)
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": friendlyErr(err)})
+		return
+	}
+	data["ok"] = true
+	writeJSON(w, 200, data)
+}
+
+func (s *server) handleMacClipboard(w http.ResponseWriter, r *http.Request) {
+	if s.settings.get().MacToken == "" {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": "agent token not set — add it in Settings"})
+		return
+	}
+	if r.Method == http.MethodGet {
+		data, err := s.macClient().get("/api/clipboard")
+		if err != nil {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": friendlyErr(err)})
+			return
+		}
+		if t, ok := data["text"].(string); ok {
+			s.clips.add(t, "mac")
+		}
+		data["ok"] = true
+		writeJSON(w, 200, data)
+		return
+	}
+	var req struct {
+		Text string `json:"text"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "bad JSON"})
+		return
+	}
+	data, err := s.macClient().post("/api/clipboard", map[string]any{"text": req.Text})
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": friendlyErr(err)})
+		return
+	}
+	s.clips.add(req.Text, "command-center")
+	data["ok"] = true
+	writeJSON(w, 200, data)
+}
+
+func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) {
+	var in Settings
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "bad JSON"})
+		return
+	}
+	if err := s.settings.update(in); err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "settings": s.settings.get().publicView()})
+}
+
+func (s *server) handleClips(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost { // clear
+		s.clips.clear()
+		writeJSON(w, 200, map[string]any{"ok": true})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "clips": s.clips.list(r.URL.Query().Get("q"), 20)})
+}
+
+func main() {
+	dir := configDir()
+	settings, err := loadSettings(filepath.Join(dir, "config.json"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	s := &server{settings: settings, clips: loadClips(filepath.Join(dir, "clips.json"))}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, uiHTML)
+	})
+	mux.HandleFunc("/api/ui/status", s.handleStatus)
+	mux.HandleFunc("/api/ui/settings", s.handleSettings)
+	mux.HandleFunc("/api/ui/phone/action", s.handlePhoneAction)
+	mux.HandleFunc("/api/ui/mac/clipboard", s.handleMacClipboard)
+	mux.HandleFunc("/api/ui/clips", s.handleClips)
+
+	port := settings.get().UIPort
+	addr := fmt.Sprintf("127.0.0.1:%d", port) // localhost only, never LAN
+	url := "http://" + addr + "/"
+	fmt.Println("Cyberman Command Center:", url)
+	if runtime.GOOS == "darwin" && os.Getenv("CCC_NO_OPEN") == "" {
+		_ = exec.Command("open", url).Start()
+	}
+	log.Fatal(http.ListenAndServe(addr, mux))
+}

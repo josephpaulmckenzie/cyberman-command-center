@@ -1,0 +1,44 @@
+#!/bin/bash
+# Install Cyberman Command Center on Joseph's Mac: binary in
+# ~/Documents/Code/cyberman-command-center, .app wrapper in ~/Applications.
+set -euo pipefail
+cd "$(dirname "$0")"
+BIN_SRC="dist/cyberman-command-center-mac-intel"
+[ -f "$BIN_SRC" ] || BIN_SRC="cyberman-command-center-mac-intel"
+if [ ! -f "$BIN_SRC" ]; then
+  echo "ERROR: binary not found next to this script. Download both files first."
+  exit 1
+fi
+DEST="$HOME/Documents/Code/cyberman-command-center"
+mkdir -p "$DEST" "$HOME/Applications"
+cp "$BIN_SRC" "$DEST/cyberman-command-center-mac-intel"
+chmod +x "$DEST/cyberman-command-center-mac-intel"
+xattr -d com.apple.quarantine "$DEST/cyberman-command-center-mac-intel" 2>/dev/null || true
+
+APP="$HOME/Applications/Cyberman Command Center.app"
+mkdir -p "$APP/Contents/MacOS"
+cat > "$APP/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Cyberman Command Center</string>
+<key>CFBundleExecutable</key><string>launcher</string>
+<key>CFBundleIdentifier</key><string>com.joseph.cyberman-command-center</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSUIElement</key><false/>
+</dict></plist>
+PLIST
+cat > "$APP/Contents/MacOS/launcher" <<LAUNCH
+#!/bin/bash
+# Start server if not already running, then open the UI.
+if ! curl -s -o /dev/null http://127.0.0.1:8771/; then
+  nohup "$DEST/cyberman-command-center-mac-intel" >/tmp/cyberman-command-center.log 2>&1 &
+  sleep 1
+fi
+open http://127.0.0.1:8771/
+LAUNCH
+chmod +x "$APP/Contents/MacOS/launcher"
+echo "Installed: $APP"
+echo "Launching…"
+open "$APP"
+echo "Next: in the Settings card, paste your CybermanMac agent token and Save."
