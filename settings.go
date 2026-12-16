@@ -25,13 +25,16 @@ type Settings struct {
 	MacCameraDevice int    `json:"macCameraDevice"`
 	// v1.8.7 Mac camera motion sensitivity: low|medium|high.
 	MacCameraSensitivity string `json:"macCameraSensitivity"`
+	// v1.8.8 Mac camera capture mode:
+	// photo|photo_video|video (default photo_video).
+	MacCameraCaptureMode string `json:"macCameraCaptureMode"`
 }
 
 func defaultSettings() Settings {
 	return Settings{
 		PhonePort: 8770, MacHost: "127.0.0.1", MacPort: 8765, UIPort: 8771,
 		ServerHost: "192.168.254.82", ServerPort: 8000, MacCameraDevice: 0,
-		MacCameraSensitivity: "medium",
+		MacCameraSensitivity: "medium", MacCameraCaptureMode: capturePhotoVideo,
 	}
 }
 
@@ -86,6 +89,11 @@ func (s Settings) withDefaults() Settings {
 	} else {
 		s.MacCameraSensitivity = "medium"
 	}
+	if v, ok := parseCaptureMode(s.MacCameraCaptureMode); ok {
+		s.MacCameraCaptureMode = v
+	} else {
+		s.MacCameraCaptureMode = capturePhotoVideo
+	}
 	return s
 }
 
@@ -132,6 +140,10 @@ func (st *settingsStore) update(in Settings) error {
 	if v, ok := parseSensitivity(in.MacCameraSensitivity); ok {
 		st.s.MacCameraSensitivity = v
 	}
+	// Same for capture mode: only a valid value replaces it.
+	if v, ok := parseCaptureMode(in.MacCameraCaptureMode); ok {
+		st.s.MacCameraCaptureMode = v
+	}
 	st.s = st.s.withDefaults()
 	return st.writeLocked()
 }
@@ -158,6 +170,16 @@ func (st *settingsStore) setMacCameraSensitivity(v string) error {
 	return st.writeLocked()
 }
 
+// setMacCameraCaptureMode persists only the capture mode
+// (v1.8.8), leaving every other setting untouched.
+func (st *settingsStore) setMacCameraCaptureMode(v string) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.s.MacCameraCaptureMode = v
+	st.s = st.s.withDefaults()
+	return st.writeLocked()
+}
+
 // publicView is what the UI may see: tokens masked to set/unset.
 func (s Settings) publicView() map[string]any {
 	return map[string]any{
@@ -167,5 +189,6 @@ func (s Settings) publicView() map[string]any {
 		"serverHost": s.ServerHost, "serverPort": s.ServerPort,
 		"macCameraDevice":      s.MacCameraDevice,
 		"macCameraSensitivity": s.MacCameraSensitivity,
+		"macCameraCaptureMode": s.MacCameraCaptureMode,
 	}
 }

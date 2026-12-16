@@ -3,7 +3,8 @@ package main
 // v1.8.1 LAN Mac-camera endpoint for the CybermanWatch Android
 // dashboard. The web UI stays localhost-only (127.0.0.1:8771); this
 // separate listener on :8772 serves ONLY the Mac-camera routes
-// (status/arm/preview/frame/sensitivity + camera-alerts list/image)
+// (status/arm/preview/frame/sensitivity/capture-mode +
+// camera-alerts list/image/video)
 // below — no UI, no settings, no shell, no proxy.
 //
 // Auth: Bearer token = the CybermanMac pairing token, which the
@@ -118,6 +119,8 @@ func (s *server) lanMux() http.Handler {
 		guard(s.handleLanCameraAlert))
 	mux.HandleFunc("/api/lan/maccamera/sensitivity",
 		guard(s.handleMacCameraSensitivity))
+	mux.HandleFunc("/api/lan/maccamera/capture-mode",
+		guard(s.handleMacCameraCaptureMode))
 	mux.HandleFunc("/api/lan/maccamera/arm",
 		guard(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost {

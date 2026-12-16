@@ -200,6 +200,7 @@ func TestMacCameraAlertPipeline(t *testing.T) {
 		return nil
 	}
 	cam.armed = true
+	cam.captureMode = capturePhoto // snapshot pipeline only; clips in capture_test.go
 
 	encode := func(img image.Image) []byte {
 		var buf bytes.Buffer
@@ -316,6 +317,12 @@ func TestCaptureAttemptsNative720First(t *testing.T) {
 	joined := strings.Join(attempts[0], " ")
 	if !strings.Contains(joined, "1280x720") || !strings.Contains(joined, "scale=640") {
 		t.Fatalf("first attempt must be native 720p scaled: %s", joined)
+	}
+	// v1.8.8: fps=6 in every attempt so motion clips are smooth.
+	for i, a := range attempts {
+		if !strings.Contains(strings.Join(a, " "), "fps=6") {
+			t.Fatalf("attempt %d must capture at fps=6: %v", i, a)
+		}
 	}
 }
 

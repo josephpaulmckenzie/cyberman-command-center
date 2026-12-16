@@ -66,6 +66,22 @@ persist in `~/.cyberman-command-center/config.json`. The Android
 dashboard Security Cameras card has the same controls for both
 cameras (Mac via the LAN endpoint on :8772).
 
+**Capture mode (v1.8.8):** both camera cards show **Capture:
+Photo / Photo+Video / Video** buttons (current value highlighted;
+default **Photo+Video**, remembered per camera — Mac in
+`config.json`, phone on the phone). On motion the watch buzzes
+immediately with a snapshot frame in every mode. Photo+Video
+also records a ~12s clip; Video records the clip only (no photo
+is saved — just a local thumbnail for the clip). Mac clips are
+`mac-motion-….mp4` (H.264, no audio) in the snapshots folder,
+encoded from the live frame stream (now 6 fps; motion sampling
+unchanged), uploaded to CybermanServer best-effort after
+encoding, and kept to the newest 50 clips (older clip +
+thumbnail deleted; paired photos are never deleted). Disarming
+mid-clip keeps the partial clip if at least ~2s was captured.
+If ffmpeg lacks libx264 the clip fails honestly in the card's
+Details (**Last video**) and the photo/watch alert still works.
+
 Mac camera requirements, honestly:
 - **ffmpeg** does the capturing (AVFoundation). Install with
   MacPorts: `sudo port install ffmpeg` (lands at
@@ -132,15 +148,19 @@ There is no separate Camera Alerts card. Each camera card —
 alerts** thumbnail strip at its bottom (3 newest, with
 Today/Yesterday times) and a **View all** button opening that
 camera's full history (12 per page, newest 60, Newer/Older
-paging). Tapping any thumbnail enlarges it in a lightbox with a
-Download button. The Mac strip/history shows local Mac snapshots
-from `~/.cyberman-command-center/snapshots/` and works on its
-own; the Phone strip/history shows phone motion snapshots
-(`cyberman-motion-*.jpg`) from CybermanServer when that server is
-reachable, and is silently empty when it is not — no offline nag.
-The phone can list and fetch the Mac alerts over the LAN endpoint
-(`GET /api/lan/camera/alerts`, `GET /api/lan/camera/alert` on
-:8772, Mac-token auth, never port-forward).
+paging). Video alerts show their thumbnail with a ▶ badge and
+duration/size; tapping any thumbnail enlarges it in a lightbox
+(video player for clips, image for photos, Previous/Next across
+both) with a Download button. The Mac strip/history shows local
+Mac snapshots/clips from `~/.cyberman-command-center/snapshots/`
+and works on its own; the Phone strip/history shows the phone's
+own alerts (merged from the phone API, plus any CybermanServer
+copies) when reachable, and is silently empty when it is not —
+no offline nag. The phone can list and fetch the Mac alerts
+(including clips as base64 video) and set the Mac capture mode
+over the LAN endpoint (`GET /api/lan/camera/alerts`,
+`GET /api/lan/camera/alert`, `POST /api/lan/maccamera/capture-mode`
+on :8772, Mac-token auth, never port-forward).
 
 Each camera card's status is one short line (e.g. `Off • Alerts 2 •
 Last motion 1:15 PM • Saved on Mac`); full snapshot paths,

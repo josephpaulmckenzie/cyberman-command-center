@@ -1,22 +1,33 @@
 package main
 
-// Camera Alerts gallery (v1.8.4): Mac-local motion snapshots in
-// ~/.cyberman-command-center/snapshots are the primary source and
-// always viewable on their own. CybermanServer snapshot images are
-// merged in when the iPhone server happens to be reachable (same
-// filename deduped, local copy preferred); when it is offline the
-// gallery just says so quietly and keeps working from local files.
+// Camera Alerts gallery (v1.8.4, video v1.8.8): Mac-local motion
+// snapshots/clips in ~/.cyberman-command-center/snapshots are the
+// primary source and always viewable on their own. Phone alerts
+// (CybermanWatch GET /api/camera/alerts) and CybermanServer files
+// merge in when reachable (same filename deduped, local copy
+// preferred, then phone, then server); when either is offline it
+// is quietly omitted and the gallery keeps working.
 //
-// Serving is strict: plain basename only, image-extension allowlist,
-// no traversal, no symlink escape, 8 MB cap. The LAN variants in
-// lan.go expose local ("mac") alerts only, behind the existing
-// Mac-token guard.
+// Alert JSON (shared with Android):
+// {name,timeUnixMs,size,source:"mac"|"phone"|"server",
+//  type:"photo"|"video",thumbnailName?,durationSec?}
+// A paired jpg+mp4 (same stem) is ONE video alert (name=mp4,
+// thumbnailName=jpg, size=mp4 size, durationSec=12); mp4 +
+// -thumb.jpg likewise; a lone jpg is a photo; a lone mp4 is a
+// video without thumbnail; *-thumb.jpg is thumbnail-only and
+// never a standalone alert.
+//
+// Serving is strict: plain basename only, image/mp4-extension
+// allowlist, no traversal, no symlink escape, 8 MB image / 25 MB
+// video caps. Local files serve via http.ServeContent (Range
+// seeking); server/phone proxies forward Range when the upstream
+// honors it. The LAN variants in lan.go expose local ("mac")
+// alerts only, behind the existing Mac-token guard.
 
 import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -28,25 +39,68 @@ import (
 )
 
 const (
-	alertCap      = 60      // max alerts listed (UI + LAN)
-	alertSizeCap  = 8 << 20 // max image bytes served / base64'd
-	alertLANLimit = 30      // default LAN list limit
+	alertCap        = 60       // max alerts listed (UI + LAN)
+	alertSizeCap    = 8 << 20  // max image bytes served / base64'd
+	alertVideoCap   = 25 << 20 // max mp4 bytes served / base64'd
+	alertLANLimit   = 30       // default LAN list limit
+	alertClipDurSec = clipSeconds
 )
 
 type cameraAlert struct {
-	Name       string `json:"name"`
-	TimeUnixMs int64  `json:"timeUnixMs"`
-	Size       int64  `json:"size"`
-	Source     string `json:"source"` // "mac" (local) or "server" (CybermanServer)
+	Name          string `json:"name"`
+	TimeUnixMs    int64  `json:"timeUnixMs"`
+	Size          int64  `json:"size"`
+	Source        string `json:"source"` // "mac" | "phone" | "server"
+	Type          string `json:"type"`   // "photo" | "video"
+	ThumbnailName string `json:"thumbnailName,omitempty"`
+	DurationSec   int    `json:"durationSec,omitempty"`
 }
 
-// validAlertName: strict basename + image-extension allowlist.
-// Snapshot names look like mac-motion-20261215-131500.jpg; allow
-// letters, digits, dot, dash, underscore, space and parentheses.
+func isVideoName(name string) bool {
+	return strings.ToLower(filepath.Ext(name)) == ".mp4"
+}
+
+// isThumbName: *-thumb.jpg thumbnails are never standalone alerts.
+func isThumbName(name string) bool {
+	if !isImageName(name) {
+		return false
+	}
+	stem := strings.TrimSuffix(name, filepath.Ext(name))
+	return strings.HasSuffix(strings.ToLower(stem), "-thumb")
+}
+
+func alertCapFor(name string) int64 {
+	if isVideoName(name) {
+		return alertVideoCap
+	}
+	return alertSizeCap
+}
+
+func alertContentType(name string) string {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".mp4":
+		return "video/mp4"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".png":
+		return "image/png"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	}
+	return "application/octet-stream"
+}
+
+// validAlertName: strict basename + image/mp4-extension allowlist.
+// Snapshot names look like mac-motion-20261215-131500.jpg/.mp4 or
+// mac-motion-20261215-131500-thumb.jpg; allow letters, digits,
+// dot, dash, underscore, space and parentheses.
 func validAlertName(name string) bool {
 	if name == "" || len(name) > 200 || name != strings.TrimSpace(name) ||
 		strings.HasPrefix(name, ".") || strings.Contains(name, "..") ||
-		sanitizeServerFilename(name) != name || !isImageName(name) {
+		sanitizeServerFilename(name) != name ||
+		(!isImageName(name) && !isVideoName(name)) {
 		return false
 	}
 	for _, r := range name {
@@ -76,14 +130,74 @@ func sortAlerts(alerts []cameraAlert) {
 	})
 }
 
+// alertFile is one raw file before photo/video pairing.
+type alertFile struct {
+	name string
+	size int64
+	ms   int64
+}
+
+// pairAlertFiles folds a raw file list into alerts: mp4 + paired
+// jpg (or -thumb.jpg) becomes one video alert; thumbnails and
+// paired photos never list standalone. Video time is the
+// thumbnail/photo time (motion moment) when present, else the
+// mp4 time; size is always the mp4 size.
+func pairAlertFiles(files []alertFile, source string) []cameraAlert {
+	byName := map[string]alertFile{}
+	for _, f := range files {
+		byName[f.name] = f
+	}
+	consumed := map[string]bool{}
+	alerts := []cameraAlert{}
+	for _, f := range files {
+		if !isVideoName(f.name) {
+			continue
+		}
+		stem := strings.TrimSuffix(f.name, filepath.Ext(f.name))
+		thumb := ""
+		for _, cand := range []string{
+			stem + ".jpg", stem + ".jpeg",
+			stem + "-thumb.jpg", stem + "-thumb.jpeg",
+		} {
+			if _, ok := byName[cand]; ok {
+				thumb = cand
+				break
+			}
+		}
+		ms := f.ms
+		if thumb != "" {
+			consumed[thumb] = true
+			if byName[thumb].ms > 0 {
+				ms = byName[thumb].ms
+			}
+		}
+		alerts = append(alerts, cameraAlert{
+			Name: f.name, TimeUnixMs: ms, Size: f.size,
+			Source: source, Type: "video",
+			ThumbnailName: thumb, DurationSec: alertClipDurSec,
+		})
+	}
+	for _, f := range files {
+		if isVideoName(f.name) || consumed[f.name] || isThumbName(f.name) {
+			continue
+		}
+		alerts = append(alerts, cameraAlert{
+			Name: f.name, TimeUnixMs: f.ms, Size: f.size,
+			Source: source, Type: "photo",
+		})
+	}
+	sortAlerts(alerts)
+	return alerts
+}
+
 // listLocalAlerts reads the Mac snapshots dir. A missing dir is an
 // empty gallery, not an error. Symlinks and non-regular files are
 // skipped so nothing outside the dir can be listed or served.
 func (s *server) listLocalAlerts() []cameraAlert {
-	alerts := []cameraAlert{}
+	files := []alertFile{}
 	entries, err := os.ReadDir(s.alertsDirPath())
 	if err != nil {
-		return alerts
+		return []cameraAlert{}
 	}
 	for _, e := range entries {
 		name := e.Name()
@@ -94,28 +208,26 @@ func (s *server) listLocalAlerts() []cameraAlert {
 		if err != nil || !info.Mode().IsRegular() {
 			continue // skips symlinks, dirs, devices
 		}
-		alerts = append(alerts, cameraAlert{
-			Name:       name,
-			TimeUnixMs: info.ModTime().UnixMilli(),
-			Size:       info.Size(),
-			Source:     "mac",
+		files = append(files, alertFile{
+			name: name, size: info.Size(),
+			ms: info.ModTime().UnixMilli(),
 		})
 	}
-	sortAlerts(alerts)
-	return alerts
+	return pairAlertFiles(files, "mac")
 }
 
-// listServerAlerts fetches CybermanServer's file list and keeps the
-// image files. Any failure (offline, not configured, bad JSON) is
-// returned as an error for the caller to report quietly.
+// listServerAlerts fetches CybermanServer's file list and pairs
+// its image/mp4 files into alerts. Any failure (offline, not
+// configured, bad JSON) is returned for the caller to report
+// quietly.
 func (s *server) listServerAlerts() ([]cameraAlert, error) {
 	data, err := s.serverGetJSON("/api/files")
 	if err != nil {
 		return nil, err
 	}
-	files, _ := data["files"].([]any)
-	alerts := []cameraAlert{}
-	for _, f := range files {
+	raw, _ := data["files"].([]any)
+	files := []alertFile{}
+	for _, f := range raw {
 		m, ok := f.(map[string]any)
 		if !ok {
 			continue
@@ -138,29 +250,130 @@ func (s *server) listServerAlerts() ([]cameraAlert, error) {
 				ms = int64(v) * 1000
 			}
 		}
+		files = append(files, alertFile{name: name, size: size, ms: ms})
+	}
+	return pairAlertFiles(files, "server"), nil
+}
+
+func (s *server) phoneBase() (string, string, error) {
+	st := s.settings.get()
+	host := strings.TrimSpace(st.PhoneHost)
+	if host == "" || strings.ContainsAny(host, "/\\ \t") ||
+		strings.Contains(host, "://") || st.PhoneToken == "" {
+		return "", "", fmt.Errorf("phone IP/token not set in Settings")
+	}
+	port := st.PhonePort
+	if port <= 0 || port > 65535 {
+		port = 8770
+	}
+	return fmt.Sprintf("http://%s:%d", host, port), st.PhoneToken, nil
+}
+
+// listPhoneAlerts fetches the phone's own alert list
+// (GET /api/camera/alerts, Bearer phone token). Names/types are
+// re-validated and source is forced to "phone" — the phone's
+// word on its own files is never trusted for paths.
+func (s *server) listPhoneAlerts() ([]cameraAlert, error) {
+	base, token, err := s.phoneBase()
+	if err != nil {
+		return nil, err
+	}
+	client := &apiClient{base: base, token: token,
+		hc: &http.Client{Timeout: 4 * time.Second}}
+	data, err := client.get("/api/camera/alerts")
+	if err != nil {
+		if strings.Contains(err.Error(), "unauthorized") {
+			return nil, fmt.Errorf("phone unauthorized — check token in Settings")
+		}
+		return nil, fmt.Errorf("phone unreachable")
+	}
+	raw, _ := data["alerts"].([]any)
+	alerts := []cameraAlert{}
+	for _, a := range raw {
+		m, ok := a.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, _ := m["name"].(string)
+		if !validAlertName(name) || isThumbName(name) {
+			continue
+		}
+		typ, _ := m["type"].(string)
+		if typ != "photo" && typ != "video" {
+			typ = "photo"
+			if isVideoName(name) {
+				typ = "video"
+			}
+		}
+		thumb, _ := m["thumbnailName"].(string)
+		if thumb != "" && (!validAlertName(thumb) || !isImageName(thumb)) {
+			thumb = ""
+		}
+		var size, ms int64
+		var dur int
+		if v, ok := m["size"].(float64); ok && v > 0 {
+			size = int64(v)
+		}
+		if v, ok := m["timeUnixMs"].(float64); ok && v > 0 {
+			ms = int64(v)
+		}
+		if v, ok := m["durationSec"].(float64); ok && v > 0 {
+			dur = int(v)
+		}
 		alerts = append(alerts, cameraAlert{
-			Name: name, TimeUnixMs: ms, Size: size, Source: "server",
+			Name: name, TimeUnixMs: ms, Size: size, Source: "phone",
+			Type: typ, ThumbnailName: thumb, DurationSec: dur,
 		})
 	}
 	sortAlerts(alerts)
 	return alerts, nil
 }
 
-// mergeAlerts dedupes by filename (local Mac copy wins), sorts
+// mergeAlerts dedupes by filename (earlier source wins: local,
+// then phone, then server), folds a photo that is another
+// alert's thumbnail into that video alert (upgrading a lone
+// photo to the video when the clip only exists remotely), sorts
 // newest first and caps the list.
 func mergeAlerts(local, remote []cameraAlert, capN int) []cameraAlert {
-	seen := map[string]bool{}
 	merged := []cameraAlert{}
-	for _, a := range local {
-		seen[a.Name] = true
+	indexByName := map[string]int{}
+	indexByThumb := map[string]int{}
+	add := func(a cameraAlert) {
+		if a.Type == "" {
+			a.Type = "photo"
+			if isVideoName(a.Name) {
+				a.Type = "video"
+			}
+		}
+		if _, dup := indexByName[a.Name]; dup {
+			return
+		}
+		// This alert is the thumbnail of an existing video.
+		if _, dup := indexByThumb[a.Name]; dup {
+			return
+		}
+		// This video's thumbnail already listed as a photo:
+		// replace the photo with the video alert.
+		if a.ThumbnailName != "" {
+			if i, ok := indexByName[a.ThumbnailName]; ok {
+				delete(indexByName, merged[i].Name)
+				merged[i] = a
+				indexByName[a.Name] = i
+				indexByThumb[a.ThumbnailName] = i
+				return
+			}
+		}
+		indexByName[a.Name] = len(merged)
+		if a.ThumbnailName != "" {
+			indexByThumb[a.ThumbnailName] = len(merged)
+		}
 		merged = append(merged, a)
 	}
+	for _, a := range local {
+		add(a)
+	}
 	for _, a := range remote {
-		if seen[a.Name] {
-			continue
-		}
-		seen[a.Name] = true
-		merged = append(merged, a)
+		add(a)
 	}
 	sortAlerts(merged)
 	if capN > 0 && len(merged) > capN {
@@ -170,106 +383,212 @@ func mergeAlerts(local, remote []cameraAlert, capN int) []cameraAlert {
 }
 
 // handleCameraAlerts: GET /api/camera/alerts (localhost UI).
-// Local alerts always list; CybermanServer images merge in when
-// reachable, otherwise serverOnline=false with a quiet error note.
+// Local alerts always list; phone and CybermanServer alerts
+// merge in when reachable (fetched in parallel), otherwise they
+// are quietly omitted with online=false notes.
 func (s *server) handleCameraAlerts(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSON(w, 405, map[string]any{"ok": false, "error": "GET only"})
 		return
 	}
 	local := s.listLocalAlerts()
-	remote, err := s.listServerAlerts()
-	serverOnline := err == nil
-	serverError := ""
-	if err != nil {
-		serverError = err.Error()
-		remote = nil
+	type result struct {
+		alerts []cameraAlert
+		err    error
 	}
+	serverCh := make(chan result, 1)
+	phoneCh := make(chan result, 1)
+	go func() {
+		a, err := s.listServerAlerts()
+		serverCh <- result{a, err}
+	}()
+	go func() {
+		a, err := s.listPhoneAlerts()
+		phoneCh <- result{a, err}
+	}()
+	srv, phn := <-serverCh, <-phoneCh
+	serverError, phoneError := "", ""
+	if srv.err != nil {
+		serverError = srv.err.Error()
+		srv.alerts = nil
+	}
+	if phn.err != nil {
+		phoneError = phn.err.Error()
+		phn.alerts = nil
+	}
+	remote := append(phn.alerts, srv.alerts...)
 	writeJSON(w, 200, map[string]any{
 		"ok":           true,
 		"alerts":       mergeAlerts(local, remote, alertCap),
-		"serverOnline": serverOnline,
+		"serverOnline": srv.err == nil,
 		"serverError":  serverError,
+		"phoneOnline":  phn.err == nil,
+		"phoneError":   phoneError,
 	})
 }
 
-// readLocalAlert returns the image bytes for a validated local
-// snapshot, refusing traversal, symlink escape and oversize files.
-// The returned status is the HTTP code to use on error.
-func (s *server) readLocalAlert(name string) ([]byte, int, error) {
+// resolveLocalAlert validates a local snapshot/clip name and
+// returns its real path + info, refusing traversal and symlink
+// escape. The returned status is the HTTP code to use on error.
+func (s *server) resolveLocalAlert(name string) (string, os.FileInfo, int, error) {
 	if !validAlertName(name) {
-		return nil, 400, fmt.Errorf("bad file name")
+		return "", nil, 400, fmt.Errorf("bad file name")
 	}
 	dir := s.alertsDirPath()
 	realDir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return nil, 404, fmt.Errorf("alert not found")
+		return "", nil, 404, fmt.Errorf("alert not found")
 	}
 	path := filepath.Join(dir, name)
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, 404, fmt.Errorf("alert not found")
+		return "", nil, 404, fmt.Errorf("alert not found")
 	}
 	realPath, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return nil, 404, fmt.Errorf("alert not found")
+		return "", nil, 404, fmt.Errorf("alert not found")
 	}
 	rel, err := filepath.Rel(realDir, realPath)
 	if err != nil || rel != name {
-		return nil, 400, fmt.Errorf("bad file name")
+		return "", nil, 400, fmt.Errorf("bad file name")
 	}
-	if info.Size() > alertSizeCap {
-		return nil, 413, fmt.Errorf("image too large")
+	if info.Size() > alertCapFor(name) {
+		return "", nil, 413, fmt.Errorf("alert file too large")
 	}
-	f, err := os.Open(realPath)
+	return realPath, info, 200, nil
+}
+
+// readLocalAlert returns the bytes for a validated local alert
+// (LAN base64 path), with the per-type size cap.
+func (s *server) readLocalAlert(name string) ([]byte, int, error) {
+	path, _, status, err := s.resolveLocalAlert(name)
+	if err != nil {
+		return nil, status, err
+	}
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, 404, fmt.Errorf("alert not found")
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, alertSizeCap+1))
+	capBytes := alertCapFor(name)
+	data, err := io.ReadAll(io.LimitReader(f, capBytes+1))
 	if err != nil {
 		return nil, 500, fmt.Errorf("could not read alert")
 	}
-	if int64(len(data)) > alertSizeCap {
-		return nil, 413, fmt.Errorf("image too large")
+	if int64(len(data)) > capBytes {
+		return nil, 413, fmt.Errorf("alert file too large")
 	}
 	return data, 200, nil
 }
 
-func serveAlertImage(w http.ResponseWriter, r *http.Request, name string, data []byte) {
-	ctype := mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
-	if ctype == "" {
-		ctype = "application/octet-stream"
-	}
+func setAlertHeaders(w http.ResponseWriter, r *http.Request, name string) {
 	disposition := "inline"
 	if r.URL.Query().Get("download") == "1" {
 		disposition = "attachment"
 	}
-	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Content-Type", alertContentType(name))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Disposition",
 		fmt.Sprintf("%s; filename*=UTF-8''%s", disposition, url.PathEscape(name)))
-	w.WriteHeader(200)
-	_, _ = w.Write(data)
 }
 
 // handleCameraAlertLocal: GET /api/camera/alert/local?name= (UI).
+// http.ServeContent gives Range support for <video> seeking.
 func (s *server) handleCameraAlertLocal(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSON(w, 405, map[string]any{"ok": false, "error": "GET only"})
 		return
 	}
 	name := r.URL.Query().Get("name")
-	data, status, err := s.readLocalAlert(name)
+	path, info, status, err := s.resolveLocalAlert(name)
 	if err != nil {
 		writeJSON(w, status, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	serveAlertImage(w, r, name, data)
+	f, err := os.Open(path)
+	if err != nil {
+		writeJSON(w, 404, map[string]any{"ok": false, "error": "alert not found"})
+		return
+	}
+	defer f.Close()
+	setAlertHeaders(w, r, name)
+	http.ServeContent(w, r, name, info.ModTime(), f)
+}
+
+// proxyAlert streams one validated alert file from an upstream
+// (CybermanServer or phone), forwarding the browser's Range
+// header and passing through 206/Content-Range when the upstream
+// honors it (an upstream that ignores Range simply returns the
+// whole file with 200, which browsers still play). Per-type cap
+// applies to the total file size when known.
+func proxyAlert(w http.ResponseWriter, r *http.Request, name, upstream string,
+	headers map[string]string, timeout time.Duration, offlineMsg string) {
+	req, err := http.NewRequest(http.MethodGet, upstream, nil)
+	if err != nil {
+		writeJSON(w, 502, map[string]any{"ok": false, "error": offlineMsg})
+		return
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	if rng := r.Header.Get("Range"); rng != "" {
+		req.Header.Set("Range", rng)
+	}
+	client := &http.Client{Timeout: timeout}
+	resp, err := client.Do(req)
+	if err != nil {
+		writeJSON(w, 502, map[string]any{"ok": false, "error": offlineMsg})
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 && resp.StatusCode != 206 {
+		status := resp.StatusCode
+		if status == 401 || status == 403 {
+			status = 502
+		}
+		writeJSON(w, status, map[string]any{
+			"ok": false, "error": fmt.Sprintf("upstream returned %d", resp.StatusCode)})
+		return
+	}
+	capBytes := alertCapFor(name)
+	if total := contentRangeTotal(resp.Header.Get("Content-Range")); total > capBytes {
+		writeJSON(w, 413, map[string]any{"ok": false, "error": "alert file too large"})
+		return
+	}
+	if resp.StatusCode == 200 && resp.ContentLength > capBytes {
+		writeJSON(w, 413, map[string]any{"ok": false, "error": "alert file too large"})
+		return
+	}
+	setAlertHeaders(w, r, name)
+	if cr := resp.Header.Get("Content-Range"); cr != "" {
+		w.Header().Set("Content-Range", cr)
+	}
+	if resp.StatusCode == 206 || resp.Header.Get("Accept-Ranges") != "" {
+		w.Header().Set("Accept-Ranges", "bytes")
+	}
+	if resp.ContentLength >= 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
+	}
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, io.LimitReader(resp.Body, capBytes+1))
+}
+
+// contentRangeTotal parses the total from "bytes start-end/total"
+// (0 when absent or "*").
+func contentRangeTotal(cr string) int64 {
+	i := strings.LastIndex(cr, "/")
+	if i < 0 {
+		return 0
+	}
+	total, err := strconv.ParseInt(strings.TrimSpace(cr[i+1:]), 10, 64)
+	if err != nil || total < 0 {
+		return 0
+	}
+	return total
 }
 
 // handleCameraAlertServer: GET /api/camera/alert/server?name= (UI).
-// Proxies one validated image from CybermanServer /files/<name>.
+// Proxies one validated image/clip from CybermanServer /files/<name>.
 func (s *server) handleCameraAlertServer(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSON(w, 405, map[string]any{"ok": false, "error": "GET only"})
@@ -285,32 +604,33 @@ func (s *server) handleCameraAlertServer(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 502, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Get(base + "/files/" + url.PathEscape(name))
+	proxyAlert(w, r, name, base+"/files/"+url.PathEscape(name),
+		nil, 60*time.Second, serverOfflineMsg)
+}
+
+// handleCameraAlertPhone: GET /api/camera/alert/phone?name= (UI).
+// Proxies raw jpg/mp4 bytes from the phone's
+// GET /api/camera/alert?name= (Bearer phone token), forwarding
+// Range for <video> seeking; download=1 sets attachment.
+func (s *server) handleCameraAlertPhone(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, 405, map[string]any{"ok": false, "error": "GET only"})
+		return
+	}
+	name := r.URL.Query().Get("name")
+	if !validAlertName(name) {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "bad file name"})
+		return
+	}
+	base, token, err := s.phoneBase()
 	if err != nil {
-		writeJSON(w, 502, map[string]any{"ok": false, "error": serverOfflineMsg})
+		writeJSON(w, 502, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		writeJSON(w, resp.StatusCode, map[string]any{
-			"ok": false, "error": fmt.Sprintf("CybermanServer returned %d", resp.StatusCode)})
-		return
-	}
-	if resp.ContentLength > alertSizeCap {
-		writeJSON(w, 413, map[string]any{"ok": false, "error": "image too large"})
-		return
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, alertSizeCap+1))
-	if err != nil {
-		writeJSON(w, 502, map[string]any{"ok": false, "error": "could not read CybermanServer image"})
-		return
-	}
-	if int64(len(data)) > alertSizeCap {
-		writeJSON(w, 413, map[string]any{"ok": false, "error": "image too large"})
-		return
-	}
-	serveAlertImage(w, r, name, data)
+	proxyAlert(w, r, name,
+		base+"/api/camera/alert?name="+url.QueryEscape(name),
+		map[string]string{"Authorization": "Bearer " + token},
+		60*time.Second, "phone unreachable")
 }
 
 // --- LAN variants (Mac-token guard applied in lan.go) ---
@@ -318,6 +638,7 @@ func (s *server) handleCameraAlertServer(w http.ResponseWriter, r *http.Request)
 // server to see what the Mac camera caught.
 
 // handleLanCameraAlerts: GET /api/lan/camera/alerts?limit=30
+// Video alerts carry type/thumbnailName/durationSec.
 func (s *server) handleLanCameraAlerts(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSON(w, 405, map[string]any{"ok": false, "error": "GET only"})
@@ -340,6 +661,9 @@ func (s *server) handleLanCameraAlerts(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleLanCameraAlert: GET /api/lan/camera/alert?name=<basename>
+// Images (incl. thumbnails) return {ok,name,imageBase64} as
+// before; mp4 returns {ok,name,type:"video",videoBase64}
+// (25 MB cap via readLocalAlert).
 func (s *server) handleLanCameraAlert(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSON(w, 405, map[string]any{"ok": false, "error": "GET only"})
@@ -349,6 +673,15 @@ func (s *server) handleLanCameraAlert(w http.ResponseWriter, r *http.Request) {
 	data, status, err := s.readLocalAlert(name)
 	if err != nil {
 		writeJSON(w, status, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	if isVideoName(name) {
+		writeJSON(w, 200, map[string]any{
+			"ok":          true,
+			"name":        name,
+			"type":        "video",
+			"videoBase64": base64.StdEncoding.EncodeToString(data),
+		})
 		return
 	}
 	writeJSON(w, 200, map[string]any{

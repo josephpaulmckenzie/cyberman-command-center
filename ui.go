@@ -246,7 +246,13 @@ button.segbtn.on{background:var(--teal);color:#04211c;border-color:var(--teal);f
 .rathumb{padding:0;margin:0;display:block;width:100%;border-radius:10px;overflow:hidden;text-align:left;background:rgba(44,232,213,.04)}
 .rathumb:hover{border-color:rgba(44,232,213,.6);box-shadow:0 0 10px rgba(44,232,213,.25)}
 .rathumb img{width:100%;height:62px;object-fit:cover;display:block;background:#04101c}
+.rathumb{position:relative}
 .rathumb span{display:block;padding:4px 6px;font-size:11.5px;color:var(--teal);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rathumb .nothumb{height:62px;display:flex;align-items:center;justify-content:center;font-size:24px;color:var(--teal);background:#04101c;padding:0}
+.alertitem{position:relative}
+.alertitem .nothumb{height:104px;display:flex;align-items:center;justify-content:center;font-size:34px;color:var(--teal);background:#04101c}
+.videobadge{position:absolute;top:6px;right:6px;background:rgba(2,10,16,.82);border:1px solid rgba(44,232,213,.65);color:#eafffb;border-radius:999px;padding:2px 9px;font-size:11.5px;font-weight:700;line-height:1.35;pointer-events:none}
+.rathumb .videobadge{display:inline-block}
 .ahist{position:fixed;inset:0;background:rgba(2,6,11,.92);z-index:70;display:none;padding:22px;overflow-y:auto}
 .ahist.open{display:block}
 .ahistinner{max-width:980px;margin:24px auto;background:linear-gradient(165deg,var(--card),var(--card2));border:1px solid rgba(44,232,213,.45);border-radius:16px;padding:18px 20px;box-shadow:0 18px 60px rgba(0,0,0,.7)}
@@ -267,7 +273,7 @@ button.segbtn.on{background:var(--teal);color:#04211c;border-color:var(--teal);f
 .lightbox{position:fixed;inset:0;background:rgba(2,6,11,.92);z-index:80;display:none;align-items:center;justify-content:center;padding:22px}
 .lightbox.open{display:flex}
 .lightbox .lbinner{max-width:min(1100px,96vw);text-align:center}
-.lightbox img{max-width:96vw;max-height:78vh;border-radius:12px;border:1px solid var(--edge2);box-shadow:0 18px 60px rgba(0,0,0,.7)}
+.lightbox img,.lightbox video{max-width:96vw;max-height:78vh;border-radius:12px;border:1px solid var(--edge2);box-shadow:0 18px 60px rgba(0,0,0,.7);background:#000}
 .lightbox .lbcap{color:var(--silver);margin:12px 0 6px;font-size:14px;overflow-wrap:anywhere}
 .lbnav{display:flex;align-items:center;justify-content:center;gap:14px;margin:8px 0}
 .lbnav button{min-width:118px}
@@ -386,6 +392,7 @@ button.segbtn.on{background:var(--teal);color:#04211c;border-color:var(--teal);f
    <button type="button" onclick="phoneLiveStop()"><svg class="ic fill"><use href="#i-stop"/></svg>Stop live</button>
   </div>
   <div class="segrow" role="group" aria-label="Phone camera sensitivity"><span class="seglabel">Sensitivity</span><button type="button" class="segbtn" id="phoneSens-low" aria-pressed="false" onclick="phoneCamSensitivity('low')">Low</button><button type="button" class="segbtn" id="phoneSens-medium" aria-pressed="false" onclick="phoneCamSensitivity('medium')">Medium</button><button type="button" class="segbtn" id="phoneSens-high" aria-pressed="false" onclick="phoneCamSensitivity('high')">High</button></div>
+  <div class="segrow" role="group" aria-label="Phone camera capture mode"><span class="seglabel">Capture</span><button type="button" class="segbtn" id="phoneCap-photo" aria-pressed="false" onclick="phoneCamCaptureMode('photo')">Photo</button><button type="button" class="segbtn" id="phoneCap-photo_video" aria-pressed="false" onclick="phoneCamCaptureMode('photo_video')">Photo+Video</button><button type="button" class="segbtn" id="phoneCap-video" aria-pressed="false" title="Video only: watch still gets a thumbnail buzz; no photo is saved." onclick="phoneCamCaptureMode('video')">Video</button></div>
   <div id="phonecamOut"></div>
   <div class="recentalerts" id="phoneRecentAlerts"><div class="rahead"><button type="button" class="raheadbtn" onclick="openAlertHistory('phone')">Recent alerts</button><button type="button" class="raviewall" onclick="openAlertHistory('phone')">View all</button></div><div class="rastrip" id="phoneAlertStrip"><span class="muted">Loading…</span></div></div></div>
  <div class="card cam" id="card-maccamera"><h2><svg class="ic"><use href="#i-camera"/></svg>MAC CAMERA<span class="sp"></span><span class="hstat" id="maccamHstat"><span class="dot"></span>Checking…</span></h2>
@@ -401,6 +408,7 @@ button.segbtn.on{background:var(--teal);color:#04211c;border-color:var(--teal);f
    <button type="button" onclick="macPreview(false)"><svg class="ic fill"><use href="#i-stop"/></svg>Stop live</button>
   </div>
   <div class="segrow" role="group" aria-label="Mac camera sensitivity"><span class="seglabel">Sensitivity</span><button type="button" class="segbtn" id="macSens-low" aria-pressed="false" onclick="macCamSensitivity('low')">Low</button><button type="button" class="segbtn" id="macSens-medium" aria-pressed="false" onclick="macCamSensitivity('medium')">Medium</button><button type="button" class="segbtn" id="macSens-high" aria-pressed="false" onclick="macCamSensitivity('high')">High</button></div>
+  <div class="segrow" role="group" aria-label="Mac camera capture mode"><span class="seglabel">Capture</span><button type="button" class="segbtn" id="macCap-photo" aria-pressed="false" onclick="macCamCaptureMode('photo')">Photo</button><button type="button" class="segbtn" id="macCap-photo_video" aria-pressed="false" onclick="macCamCaptureMode('photo_video')">Photo+Video</button><button type="button" class="segbtn" id="macCap-video" aria-pressed="false" title="Video only: watch still gets a thumbnail buzz; no photo is saved." onclick="macCamCaptureMode('video')">Video</button></div>
   <button type="button" class="wide" onclick="macSnapshot()"><svg class="ic"><use href="#i-save"/></svg>Save snapshot (.jpg)</button>
   <div id="maccamOut"></div>
   <div class="recentalerts" id="macRecentAlerts"><div class="rahead"><button type="button" class="raheadbtn" onclick="openAlertHistory('mac')">Recent alerts</button><button type="button" class="raviewall" onclick="openAlertHistory('mac')">View all</button></div><div class="rastrip" id="macAlertStrip"><span class="muted">Loading…</span></div></div></div>
@@ -537,6 +545,7 @@ button.segbtn.on{background:var(--teal);color:#04211c;border-color:var(--teal);f
  </div></div>
 <div class="lightbox" id="alertLightbox" onclick="if(event.target===this)closeCameraAlert()"><div class="lbinner">
   <img id="alertLightboxImg" alt="Camera alert snapshot">
+  <video id="alertLightboxVideo" controls autoplay muted playsinline preload="metadata" style="display:none"></video>
   <div class="lbcap" id="alertLightboxCap"></div>
   <div class="lbnav"><button id="alertLbPrev" onclick="cameraAlertNav(-1)">← Previous</button><span class="lbcount" id="alertLbCount"></span><button id="alertLbNext" onclick="cameraAlertNav(1)">Next →</button></div>
   <a class="save" id="alertLightboxDownload" href="#">Download</a>
@@ -772,14 +781,18 @@ async function uploadServerFile(){
 }
 loadServerFiles();
 /* Recent alerts inside the camera cards (no separate alerts card):
-   Mac strip = local Mac snapshots; Phone strip = phone motion
-   snapshots from CybermanServer (cyberman-motion / phone- names) when
-   reachable, silently empty when it is not. View all opens the
-   full per-camera history; tapping any thumbnail opens the
-   lightbox with download. */
+   Mac strip = local Mac snapshots/clips; Phone strip = phone
+   alerts (source phone, merged by the server from the phone API;
+   legacy CybermanServer phone-motion copies still count), silently
+   empty when unreachable. Video alerts (type video) tile with
+   their thumbnail + play badge; tapping opens the lightbox
+   (video player for clips, image for photos) with download. */
 let cameraAlerts=[],alertHistoryKind='mac',alertHistoryPage=0;const ALERT_PAGE=12,RECENT_ALERTS=3;
-function alertSrc(a){return '/api/camera/alert/'+(a.source==='server'?'server':'local')+'?name='+encodeURIComponent(a.name)}
-function alertKind(a){if(a.source!=='server')return 'mac';const n=(a.name||'').toLowerCase();if(n.indexOf('cyberman-motion-')===0||n.indexOf('phone-')===0)return 'phone';return 'other'}
+function alertSrc(a){return '/api/camera/alert/'+(a.source==='server'?'server':a.source==='phone'?'phone':'local')+'?name='+encodeURIComponent(a.name)}
+function alertThumbSrc(a){if(a.thumbnailName)return '/api/camera/alert/'+(a.source==='server'?'server':a.source==='phone'?'phone':'local')+'?name='+encodeURIComponent(a.thumbnailName);return a.type==='video'?'':alertSrc(a)}
+function alertKind(a){if(a.source==='phone')return 'phone';if(a.source==='mac')return 'mac';const n=(a.name||'').toLowerCase();if(n.indexOf('cyberman-motion-')===0||n.indexOf('phone-')===0)return 'phone';if(n.indexOf('mac-motion-')===0||n.indexOf('mac-')===0)return 'mac';return 'other'}
+function alertMeta(a){return a.type==='video'?('▶ '+(a.durationSec?a.durationSec+'s · ':'')+fmtBytes(a.size)):fmtBytes(a.size)}
+function alertTileImg(a){const src=alertThumbSrc(a);return (src?'<img alt="" loading="lazy" src="'+src+'">':'<span class="nothumb">▶</span>')+(a.type==='video'?'<span class="videobadge">▶'+(a.durationSec?' '+a.durationSec+'s':'')+'</span>':'')}
 function alertsFor(kind){return cameraAlerts.filter(a=>alertKind(a)===kind)}
 function alertSrcLabel(a){return alertKind(a)==='phone'?'Phone Camera':'Mac Camera'}
 function alertWhen(ms){if(!ms)return '';const d=new Date(ms),now=new Date();let h=d.getHours();const ap=h>=12?'PM':'AM';h=h%12||12;const t=h+':'+String(d.getMinutes()).padStart(2,'0')+' '+ap;const day=new Date(d.getFullYear(),d.getMonth(),d.getDate()),today=new Date(now.getFullYear(),now.getMonth(),now.getDate());const diff=Math.round((today-day)/86400000);if(diff===0)return 'Today '+t;if(diff===1)return 'Yesterday '+t;const mon=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];return mon[d.getMonth()]+' '+d.getDate()+(d.getFullYear()!==now.getFullYear()?', '+d.getFullYear():'')+', '+t}
@@ -797,7 +810,7 @@ function renderRecentAlerts(){
   const el=$(cfg[1]);if(!el)return;
   const list=alertsFor(cfg[0]).slice(0,RECENT_ALERTS);
   if(!list.length){el.innerHTML='<span class="muted">'+cfg[2]+'</span>';return}
-  el.innerHTML=list.map(a=>'<button type="button" class="rathumb" onclick="openCameraAlert('+cameraAlerts.indexOf(a)+')" title="'+esc(a.name)+'"><img alt="" loading="lazy" src="'+alertSrc(a)+'"><span>'+esc(alertWhen(a.timeUnixMs)||a.name)+'</span></button>').join('');
+  el.innerHTML=list.map(a=>'<button type="button" class="rathumb" onclick="openCameraAlert('+cameraAlerts.indexOf(a)+')" title="'+esc(a.name)+'">'+alertTileImg(a)+'<span>'+esc((alertWhen(a.timeUnixMs)||a.name)+(a.type==='video'?' · '+alertMeta(a):''))+'</span></button>').join('');
  });
 }
 function openAlertHistory(kind){alertHistoryKind=kind;alertHistoryPage=0;$('alertHistoryTitle').textContent=(kind==='phone'?'Phone Camera':'Mac Camera')+' alerts';renderAlertHistory();$('alertHistory').classList.add('open');loadCameraAlerts()}
@@ -811,9 +824,9 @@ function renderAlertHistory(){
  const start=alertHistoryPage*ALERT_PAGE;
  el.innerHTML='<div class="alertgrid">'+list.slice(start,start+ALERT_PAGE).map(a=>
   '<button type="button" class="alertitem" onclick="openCameraAlert('+cameraAlerts.indexOf(a)+')" title="'+esc(a.name)+'">'+
-  '<img alt="" loading="lazy" src="'+alertSrc(a)+'">'+
+  alertTileImg(a)+
   '<span class="ameta"><span class="atime">'+esc(alertWhen(a.timeUnixMs)||a.name)+'</span>'+
-  '<span class="asize">'+fmtBytes(a.size)+' · tap to enlarge / download</span></span></button>').join('')+'</div>';
+  '<span class="asize">'+esc(alertMeta(a))+' · tap to enlarge / download</span></span></button>').join('')+'</div>';
  $('alertPager').style.display=pages>1?'flex':'none';
  $('alertPageInfo').textContent='Page '+(alertHistoryPage+1)+' of '+pages+' · showing '+(start+1)+'–'+Math.min(start+ALERT_PAGE,list.length)+' of '+list.length;
  $('alertPrev').disabled=alertHistoryPage<=0;$('alertNext').disabled=alertHistoryPage>=pages-1;
@@ -832,11 +845,21 @@ function openCameraAlert(i){
  renderCameraAlert();
  $('alertLightbox').classList.add('open');
 }
+function stopAlertVideo(){const v=$('alertLightboxVideo');if(!v)return;try{v.pause()}catch(e){}v.removeAttribute('src');v.removeAttribute('poster');try{v.load()}catch(e){}}
 function renderCameraAlert(){
  const a=alertLbList[alertLbIndex];if(!a)return;
  const when=a.timeUnixMs?new Date(a.timeUnixMs).toLocaleString():'';
- $('alertLightboxImg').src=alertSrc(a);
- $('alertLightboxCap').textContent=alertSrcLabel(a)+(when?' · '+when:'')+' · '+a.name+' · '+fmtBytes(a.size);
+ stopAlertVideo();
+ const img=$('alertLightboxImg'),vid=$('alertLightboxVideo');
+ if(a.type==='video'){
+  img.style.display='none';img.src='';
+  vid.style.display='';const poster=alertThumbSrc(a);if(poster)vid.poster=poster;
+  vid.src=alertSrc(a);const pr=vid.play();if(pr&&pr.catch)pr.catch(function(){});
+ }else{
+  vid.style.display='none';
+  img.style.display='';img.src=alertSrc(a);
+ }
+ $('alertLightboxCap').textContent=alertSrcLabel(a)+(when?' · '+when:'')+' · '+a.name+' · '+(a.type==='video'?('Video'+(a.durationSec?' '+a.durationSec+'s':'')+' · '):'Photo · ')+fmtBytes(a.size);
  const dl=$('alertLightboxDownload');dl.href=alertSrc(a)+'&download=1';dl.setAttribute('download',a.name);
  $('alertLbCount').textContent=(alertLbIndex+1)+' of '+alertLbList.length;
  $('alertLbPrev').disabled=alertLbIndex<=0;
@@ -847,7 +870,7 @@ function cameraAlertNav(d){
  if(n<0||n>=alertLbList.length)return;
  alertLbIndex=n;renderCameraAlert();
 }
-function closeCameraAlert(){$('alertLightbox').classList.remove('open');$('alertLightboxImg').src=''}
+function closeCameraAlert(){stopAlertVideo();$('alertLightbox').classList.remove('open');$('alertLightboxImg').src=''}
 document.addEventListener('keydown',e=>{
  if($('alertLightbox').classList.contains('open')){
   if(e.key==='Escape')closeCameraAlert();
@@ -883,20 +906,22 @@ function phoneCamSummary(c){
  const parts=[c.armed?('Armed '+armedF):c.live?('Live '+liveF):'Off'];
  if(c.armed&&c.live)parts.push('Live view');
  if(c.motionPaused)parts.push('Motion paused');
+ if(c.recording)parts.push('Recording');
  parts.push('Alerts '+(c.alertCount||0));
  if(c.lastMotionAtMs)parts.push('Last motion '+fmtClock(c.lastMotionAtMs));
  if(/saved to CybermanServer/i.test(c.lastAlertNote||''))parts.push('Saved to server');
- if(camNeedsAttention(c.lastAlertNote,c.lastError))parts.push('Check Details');
+ if(camNeedsAttention((c.lastAlertNote||'')+' '+(c.lastVideoNote||''),c.lastError))parts.push('Check Details');
  return parts.join(' • ');
 }
 function macCamSummary(c){
  const parts=[c.armed?'Armed':c.preview?'Live view':'Off'];
  if(c.armed&&c.preview)parts.push('Live view');
+ if(c.recording)parts.push('Recording');
  parts.push('Alerts '+(c.alertCount||0));
  if(c.lastMotionAtMs)parts.push('Last motion '+fmtClock(c.lastMotionAtMs));
  if(/saved on Mac:/i.test(c.lastNote||''))parts.push('Saved on Mac');
  else if(/saved to CybermanServer/i.test(c.lastNote||''))parts.push('Saved to server');
- if(camNeedsAttention(c.lastNote,c.lastError))parts.push('Check Details');
+ if(camNeedsAttention((c.lastNote||'')+' '+(c.lastVideoNote||''),c.lastError))parts.push('Check Details');
  return parts.join(' • ');
 }
 function hstat(id,armed,live,alerts){
@@ -913,11 +938,21 @@ function setSeg(prefix,current,enabled){
   b.disabled=!enabled;
  });
 }
+function captureLabel(v){return v==='photo'?'Photo':v==='video'?'Video':v==='photo_video'?'Photo+Video':''}
+function setCaptureSeg(prefix,current,enabled){
+ ['photo','photo_video','video'].forEach(v=>{
+  const b=$(prefix+'Cap-'+v);if(!b)return;
+  const on=(current||'')===v;
+  b.classList.toggle('on',on);
+  b.setAttribute('aria-pressed',on?'true':'false');
+  b.disabled=!enabled;
+ });
+}
 function renderPhoneCam(s){
  const el=$('phonecam');
  if(!s.phone.connected){
   el.innerHTML='<span class="bad">Not connected</span>';
-  setSeg('phone',null,false);
+  setSeg('phone',null,false);setCaptureSeg('phone',null,false);
   hstat('phonecamHstat',false,false,0);
   setCamDetails('phone',[['Reason',s.phone.reason||'Phone not connected']]);
   return;
@@ -925,34 +960,40 @@ function renderPhoneCam(s){
  const c=s.phone.data&&s.phone.data.camera;
  hstat('phonecamHstat',!!(c&&c.armed),!!(c&&c.live),c?c.alertCount:0);
  if(!c){
-  setSeg('phone',null,false);
+  setSeg('phone',null,false);setCaptureSeg('phone',null,false);
   el.textContent='Camera not available';
   setCamDetails('phone',[['Update','Update CybermanWatch to v2.0.0 for the security camera.']]);
   return;
  }
  setSeg('phone',c.sensitivity,true);
+ setCaptureSeg('phone',c.captureMode,!!captureLabel(c.captureMode));
  el.innerHTML='<span class="'+(c.armed?'armedtxt':'ok')+'">'+esc(phoneCamSummary(c))+'</span>';
  setCamDetails('phone',[
   ['Camera',(c.armed?(c.armedFacing||(c.armedFront?'front':'rear')):c.live?(c.liveFacing||(c.liveFront?'front':'rear')):(c.front?'front':'rear'))+(c.sessionRunning?' · session running':'')],
   ['Motion',c.motionPaused?'Paused while viewing the other camera':(c.sensitivity?('Sensitivity '+c.sensitivity):'')],
+  ['Capture',captureLabel(c.captureMode)+(c.recording?' · recording':'')],
   ['Last motion',c.lastMotionAtMs?new Date(c.lastMotionAtMs).toLocaleString():''],
   ['Last alert',c.lastAlertNote||''],
+  ['Last video',c.lastVideoNote||''],
   ['Error',c.lastError||'']
  ]);
 }
 function renderMacCam(c){
  const el=$('maccam');
- if(!c){setSeg('mac',null,false);el.textContent='Checking…';return}
+ if(!c){setSeg('mac',null,false);setCaptureSeg('mac',null,false);el.textContent='Checking…';return}
  setSeg('mac',c.sensitivity,true);
+ setCaptureSeg('mac',c.captureMode||'photo_video',true);
  hstat('maccamHstat',!!c.armed,!!c.preview,c.alertCount);
  el.innerHTML='<span class="'+(c.armed?'armedtxt':'ok')+'">'+esc(macCamSummary(c))+'</span>';
  setCamDetails('mac',[
   ['Camera',c.deviceName?(c.deviceName+' ['+c.deviceIndex+']'):''],
   ['State',(c.running?'Camera on':'Camera off')+(c.preview?' · live view on':'')+(c.lanPreview?' · phone live view on':'')],
   ['Motion',c.sensitivity?('Sensitivity '+c.sensitivity):''],
+  ['Capture',captureLabel(c.captureMode||'photo_video')+(c.recording?' · recording':'')],
   ['Mac awake',c.awakeHeld?(c.awakeNote||'Mac kept awake while armed; screen can sleep'):''],
   ['Last motion',c.lastMotionAtMs?new Date(c.lastMotionAtMs).toLocaleString():''],
   ['Last alert',c.lastNote||''],
+  ['Last video',c.lastVideoNote||''],
   ['Error',c.lastError||''],
   ['ffmpeg',c.ffmpegPath||'']
  ]);
@@ -961,6 +1002,7 @@ async function phoneCam(path,body){const r=await j('/api/ui/phone/action',{metho
 function phoneCamArm(front){addActivity('camera','Phone camera arm '+(front?'front':'rear'));phoneCam('/api/camera/arm',{front:!!front})}
 function phoneCamDisarm(){addActivity('camera','Phone camera disarm');phoneCam('/api/camera/disarm',{})}
 function phoneCamSensitivity(v){addActivity('camera','Phone camera sensitivity '+v);setSeg('phone',v,true);phoneCam('/api/camera/sensitivity',{sensitivity:v})}
+function phoneCamCaptureMode(v){addActivity('camera','Phone camera capture '+captureLabel(v));setCaptureSeg('phone',v,true);phoneCam('/api/camera/capture-mode',{captureMode:v})}
 let phoneLiveTimer=null;
 function stampNow(){const d=new Date();return d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})+'  '+d.toLocaleTimeString()}
 async function phoneLiveStart(front){
@@ -975,6 +1017,7 @@ async function phoneLiveStop(){const prev=$('phonecamPreview');if(phoneLiveTimer
 async function macCam(path,body){const r=await j(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});if(!r.ok&&r.error)log(r.error);renderMacCam(r.macCamera);refresh();return r}
 function macCamArm(on){addActivity('camera','Mac camera '+(on?'arm':'disarm'));macCam('/api/ui/maccamera/arm',{on:!!on})}
 function macCamSensitivity(v){addActivity('camera','Mac camera sensitivity '+v);setSeg('mac',v,true);macCam('/api/ui/maccamera/sensitivity',{sensitivity:v})}
+function macCamCaptureMode(v){addActivity('camera','Mac camera capture '+captureLabel(v));setCaptureSeg('mac',v,true);macCam('/api/ui/maccamera/capture-mode',{captureMode:v})}
 let macPreviewTimer=null;
 async function macPreview(on){
  const prev=$('maccamPreview');

@@ -118,7 +118,9 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 // Allowlisted phone-API proxy: Command Center can drive every spec'd
-// endpoint, without becoming an open LAN proxy.
+// endpoint, without becoming an open LAN proxy. The /api/camera
+// prefix covers arm/disarm/live/sensitivity and, since v1.8.8,
+// POST /api/camera/capture-mode.
 var phoneAllowPrefixes = []string{
 	"/api/status", "/api/battery", "/api/ring", "/api/photo",
 	"/api/lights", "/api/music", "/api/texts", "/api/clipboard",
@@ -232,6 +234,7 @@ func main() {
 	s.macCam.upload = s.uploadToServer
 	s.macCam.devicePref = func() int { return settings.get().MacCameraDevice }
 	s.macCam.setSensitivity(settings.get().MacCameraSensitivity)
+	s.macCam.setCaptureMode(settings.get().MacCameraCaptureMode)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -247,6 +250,7 @@ func main() {
 	mux.HandleFunc("/api/ui/maccamera/status", s.handleMacCameraStatus)
 	mux.HandleFunc("/api/ui/maccamera/arm", s.handleMacCameraArm)
 	mux.HandleFunc("/api/ui/maccamera/sensitivity", s.handleMacCameraSensitivity)
+	mux.HandleFunc("/api/ui/maccamera/capture-mode", s.handleMacCameraCaptureMode)
 	mux.HandleFunc("/api/ui/maccamera/preview", s.handleMacCameraPreview)
 	mux.HandleFunc("/api/ui/maccamera/frame", s.handleMacCameraFrame)
 	mux.HandleFunc("/api/ui/maccamera/snapshot", s.handleMacCameraSnapshot)
@@ -257,6 +261,7 @@ func main() {
 	mux.HandleFunc("/api/camera/alerts", s.handleCameraAlerts)
 	mux.HandleFunc("/api/camera/alert/local", s.handleCameraAlertLocal)
 	mux.HandleFunc("/api/camera/alert/server", s.handleCameraAlertServer)
+	mux.HandleFunc("/api/camera/alert/phone", s.handleCameraAlertPhone)
 	mux.HandleFunc("/api/ui/lyrics", s.handleLyrics)
 	mux.HandleFunc("/api/ui/artwork", s.handleArtwork)
 

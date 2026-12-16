@@ -4,7 +4,9 @@ package main
 //
 // Capture route: Go stdlib only + no cgo/macOS SDK in the build VM,
 // so frames come from an external ffmpeg (AVFoundation input)
-// streaming MJPEG to stdout at ~2 fps. ffmpeg is detected at
+// streaming MJPEG to stdout at ~6 fps (v1.8.8, raised from 2 so
+// motion video clips are watchable; motion sampling itself stays
+// throttled to 400ms — see captureAttempts). ffmpeg is detected at
 // runtime — PATH first, then the usual install locations including
 // MacPorts (/opt/local/bin, Joseph's setup). If it is missing the
 // card shows exact install instructions instead of failing silently.
@@ -277,6 +279,17 @@ type macCamera struct {
 	// sensitivity: low|medium|high (v1.8.7, persisted in
 	// settings, applied live in processFrame).
 	sensitivity string
+	// captureMode: photo|photo_video|video (v1.8.8, persisted
+	// in settings). Default photo_video.
+	captureMode string
+	// In-progress motion clip (v1.8.8): rec buffers frames in
+	// processFrame; encoding counts clips being encoded/uploaded
+	// after buffering stops. status recording = either is live.
+	rec           *clipRecording
+	encoding      int
+	lastVideoNote string
+	clipDuration  time.Duration // tests shorten; 0 = clipSeconds
+	clipFPSVal    int           // tests override; 0 = clipFPS
 	// LAN preview session (v1.8.2, phone dashboard live view):
 	// auto-expires so a phone that vanishes can't hold the Mac
 	// camera (and green light) on forever.
@@ -316,14 +329,21 @@ type macCamera struct {
 	// injected side effects (wired in newServer; fakes in tests)
 	notify       func(text string, jpeg []byte) error
 	saveSnapshot func(name string, jpeg []byte) (string, error)
-	upload       func(name string, jpeg []byte) error
+	upload       func(name string, data []byte) error
 	devicePref   func() int
+	// encodeClip writes the mp4 for buffered frames (fake in
+	// tests); nil = encodeClipFFmpeg with the capture ffmpeg.
+	encodeClip func(ffmpeg string, frames [][]byte, fps int, outPath string) error
+	// clipDir is where clips/thumbnails/retention live;
+	// nil = snapshotsDir (same dir saveSnapshotLocal uses).
+	clipDir func() string
 }
 
 func newMacCamera() *macCamera {
 	return &macCamera{
 		deviceIdx:   -1,
 		sensitivity: "medium",
+		captureMode: capturePhotoVideo,
 		gate:        motionGate{cooldownMs: 60_000, needed: 2},
 	}
 }
@@ -331,24 +351,28 @@ func newMacCamera() *macCamera {
 func (c *macCamera) status() map[string]any {
 	if c == nil {
 		return map[string]any{"armed": false, "running": false,
-			"sensitivity": "medium"}
+			"sensitivity": "medium", "captureMode": capturePhotoVideo,
+			"recording": false, "lastVideoNote": ""}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	st := map[string]any{
-		"armed":       c.armed,
-		"preview":     c.preview || c.lanPreview,
-		"lanPreview":  c.lanPreview,
-		"running":     c.running,
-		"ffmpegPath":  c.ffmpegPath,
-		"deviceIndex": c.deviceIdx,
-		"deviceName":  c.deviceName,
-		"frameSeq":    c.frameSeq,
-		"alertCount":  c.alertCount,
-		"lastError":   c.lastError,
-		"lastNote":    c.lastNote,
-		"awakeHeld":   c.awakeHeld,
-		"sensitivity": c.sensitivityLocked(),
+		"armed":         c.armed,
+		"preview":       c.preview || c.lanPreview,
+		"lanPreview":    c.lanPreview,
+		"running":       c.running,
+		"ffmpegPath":    c.ffmpegPath,
+		"deviceIndex":   c.deviceIdx,
+		"deviceName":    c.deviceName,
+		"frameSeq":      c.frameSeq,
+		"alertCount":    c.alertCount,
+		"lastError":     c.lastError,
+		"lastNote":      c.lastNote,
+		"awakeHeld":     c.awakeHeld,
+		"sensitivity":   c.sensitivityLocked(),
+		"captureMode":   c.captureModeLocked(),
+		"recording":     c.rec != nil || c.encoding > 0,
+		"lastVideoNote": c.lastVideoNote,
 	}
 	if c.awakeHeld {
 		st["awakeNote"] = awakeNoteText
@@ -375,7 +399,35 @@ func (c *macCamera) setArmed(on bool) string {
 		c.gate = motionGate{cooldownMs: 60_000, needed: 2}
 	}
 	c.mu.Unlock()
+	if !on {
+		// Disarm during recording: finalize the partial clip
+		// (>= ~2s of frames) or discard it with a note.
+		c.finalizeRecordingAsync("disarmed")
+	}
 	return c.reconcile()
+}
+
+// captureModeLocked: stored value or the photo_video default.
+// Caller holds c.mu.
+func (c *macCamera) captureModeLocked() string {
+	if v, ok := parseCaptureMode(c.captureMode); ok {
+		return v
+	}
+	return capturePhotoVideo
+}
+
+// setCaptureMode applies live (v1.8.8): the next motion alert
+// uses the new mode. A clip already recording finishes under the
+// mode it started with; the motion gate/cooldown is untouched.
+// Caller validates + persists (handler). Invalid is ignored.
+func (c *macCamera) setCaptureMode(mode string) {
+	v, ok := parseCaptureMode(mode)
+	if !ok {
+		return
+	}
+	c.mu.Lock()
+	c.captureMode = v
+	c.mu.Unlock()
 }
 
 // sensitivityLocked: stored value or medium. Caller holds c.mu,
@@ -595,19 +647,27 @@ func listDevices(ffmpeg string) []videoDevice {
 // captureAttempts: FaceTime HD cameras often support ONLY
 // 1280x720@30 (Joseph's, verified 2026-12-14) and reject 640x480
 // outright, so try the native mode first and scale down in filter.
+//
+// v1.8.8 fps=6 (was 2): motion clips encode from this same frame
+// stream, and 2fps video is a slideshow. Cost is bounded —
+// 640px-wide MJPEG at 6fps is a few hundred KB/s through the pipe
+// and modest ffmpeg encode load on the Intel MacBook; Go-side,
+// frames are only stored (lastFrame / clip buffer), and motion
+// detection still JPEG-decodes at most one frame per 400ms. The
+// camera/green light behavior is unchanged.
 func captureAttempts(input string) [][]string {
 	return [][]string{
 		{"-hide_banner", "-loglevel", "error", "-f", "avfoundation",
 			"-framerate", "30", "-video_size", "1280x720", "-i", input,
-			"-vf", "fps=2,scale=640:-2", "-f", "image2pipe",
+			"-vf", "fps=6,scale=640:-2", "-f", "image2pipe",
 			"-vcodec", "mjpeg", "-q:v", "5", "-"},
 		{"-hide_banner", "-loglevel", "error", "-f", "avfoundation",
 			"-framerate", "30", "-video_size", "640x480", "-i", input,
-			"-vf", "fps=2", "-f", "image2pipe", "-vcodec", "mjpeg",
+			"-vf", "fps=6", "-f", "image2pipe", "-vcodec", "mjpeg",
 			"-q:v", "5", "-"},
 		{"-hide_banner", "-loglevel", "error", "-f", "avfoundation",
 			"-i", input,
-			"-vf", "fps=2,scale=640:-2", "-f", "image2pipe",
+			"-vf", "fps=6,scale=640:-2", "-f", "image2pipe",
 			"-vcodec", "mjpeg", "-q:v", "5", "-"},
 	}
 }
@@ -631,6 +691,9 @@ func (c *macCamera) captureLoop(ffmpeg string, deviceIdx, gen int) {
 					ternary(errText != "", ": "+errText, "")
 			}
 			c.mu.Unlock()
+			// Capture stopped mid-clip (camera went away or a
+			// stop that bypassed disarm): finalize partial.
+			c.finalizeRecordingAsync("capture stopped")
 			return
 		}
 		if i == len(attempts)-1 {
@@ -736,14 +799,36 @@ func (c *macCamera) stopCapture() {
 	}
 }
 
-// processFrame stores the latest frame and, while armed, runs
-// throttled motion detection. Alert side effects run async so a
-// slow phone/server never stalls the frame pump.
+// motionEvent is one fired alert: the snapshot frame, when, the
+// capture mode it fired under, and its clip recording (nil in
+// photo mode).
+type motionEvent struct {
+	frame []byte
+	now   time.Time
+	mode  string
+	base  string // mac-motion-STAMP
+	rec   *clipRecording
+}
+
+// processFrame stores the latest frame, buffers it into an
+// in-progress clip, and, while armed, runs throttled motion
+// detection (400ms sampling, unchanged by the fps=6 stream).
+// Alert side effects run async so a slow phone/server never
+// stalls the frame pump; clip buffering starts synchronously so
+// the alert frame is the clip's first frame.
 func (c *macCamera) processFrame(jpegBytes []byte, now time.Time) {
 	c.mu.Lock()
 	c.lastFrame = jpegBytes
 	c.frameAt = now
 	c.frameSeq++
+	if c.rec != nil {
+		// Bound the buffer even if the finalize timer is late:
+		// ~2s past the nominal clip length, then stop appending.
+		maxFrames := c.rec.fps * (clipSeconds + 2)
+		if len(c.rec.frames) < maxFrames {
+			c.rec.frames = append(c.rec.frames, jpegBytes)
+		}
+	}
 	armed := c.armed
 	sample := armed && now.Sub(c.lastSm) >= 400*time.Millisecond
 	if sample {
@@ -768,31 +853,226 @@ func (c *macCamera) processFrame(jpegBytes []byte, now time.Time) {
 	alert := c.gate.feed(
 		isMotionWith(prev, grid, c.sensitivityLocked()),
 		now.UnixMilli())
+	var ev *motionEvent
 	if alert {
 		c.lastMotion = now
 		c.alertCount++
+		ev = &motionEvent{
+			frame: jpegBytes, now: now,
+			mode: c.captureModeLocked(),
+			base: "mac-motion-" + now.Format("20060102-150405"),
+		}
+		if ev.mode != capturePhoto && c.rec == nil {
+			ev.rec = c.startRecordingLocked(ev)
+		}
 	}
 	c.mu.Unlock()
-	if alert {
-		go c.fireAlert(jpegBytes, now)
+	if ev != nil {
+		go c.fireAlert(ev)
 	}
 }
 
-func (c *macCamera) fireAlert(jpegBytes []byte, now time.Time) {
-	name := "mac-motion-" + now.Format("20060102-150405") + ".jpg"
-	notes := []string{}
-	if c.saveSnapshot != nil {
-		if path, err := c.saveSnapshot(name, jpegBytes); err == nil {
-			notes = append(notes, "saved on Mac: "+path)
+// startRecordingLocked begins buffering a clip; caller holds
+// c.mu. The 60s gate cooldown guarantees no second alert (hence
+// no second recording) can start while this one runs.
+func (c *macCamera) startRecordingLocked(ev *motionEvent) *clipRecording {
+	fps := c.clipFPSVal
+	if fps <= 0 {
+		fps = clipFPS
+	}
+	dur := c.clipDuration
+	if dur <= 0 {
+		dur = clipSeconds * time.Second
+	}
+	rec := &clipRecording{
+		base: ev.base, mode: ev.mode, started: ev.now, fps: fps,
+		frames: [][]byte{ev.frame},
+	}
+	c.rec = rec
+	c.lastVideoNote = fmt.Sprintf("recording %ds video clip %s…",
+		clipSeconds, rec.mp4Name())
+	rec.timer = time.AfterFunc(dur, func() {
+		c.finalizeRecordingAsync("complete")
+	})
+	return rec
+}
+
+// detachRecording stops buffering and hands the clip to the
+// finisher. Returns nil when nothing is recording.
+func (c *macCamera) detachRecording() *clipRecording {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	rec := c.rec
+	if rec == nil {
+		return nil
+	}
+	c.rec = nil
+	if rec.timer != nil {
+		rec.timer.Stop()
+	}
+	c.encoding++
+	return rec
+}
+
+// finalizeRecordingAsync encodes/uploads the buffered clip off
+// the caller's goroutine (timer, disarm, capture-stream end).
+func (c *macCamera) finalizeRecordingAsync(reason string) {
+	if rec := c.detachRecording(); rec != nil {
+		go c.finishRecording(rec, reason)
+	}
+}
+
+// finalizeRecordingSync is the testable synchronous form.
+func (c *macCamera) finalizeRecordingSync(reason string) bool {
+	rec := c.detachRecording()
+	if rec == nil {
+		return false
+	}
+	c.finishRecording(rec, reason)
+	return true
+}
+
+func (c *macCamera) clipDirPath() string {
+	if c.clipDir != nil {
+		return c.clipDir()
+	}
+	return snapshotsDir()
+}
+
+// finishRecording encodes the buffered frames to
+// mac-motion-STAMP.mp4, runs retention, and best-effort uploads
+// the clip to CybermanServer. Partial clips (disarm/stop) are
+// kept only with >= ~2s of frames; shorter ones are discarded
+// with an honest note (and their video-only thumbnail removed).
+// Encode failure (e.g. ffmpeg without libx264) is reported in
+// lastVideoNote/lastError; the snapshot/watch path already ran
+// and is unaffected.
+func (c *macCamera) finishRecording(rec *clipRecording, reason string) {
+	// encoding counts buffering->encode only: status recording
+	// clears once the clip is on disk, even if the best-effort
+	// server upload below is still running.
+	encodingDone := false
+	doneEncoding := func() {
+		if encodingDone {
+			return
+		}
+		encodingDone = true
+		c.mu.Lock()
+		c.encoding--
+		c.mu.Unlock()
+	}
+	defer doneEncoding()
+	secs := rec.seconds()
+	setNote := func(note string, isErr bool) {
+		c.mu.Lock()
+		c.lastVideoNote = note
+		if isErr {
+			c.lastError = note
+		} else if strings.HasPrefix(c.lastError, "video clip failed") {
+			c.lastError = "" // a later clip worked; drop stale error
+		}
+		c.mu.Unlock()
+	}
+	if reason != "complete" && secs < 2 {
+		// Discard: remove the video-only thumbnail so it does
+		// not linger as an orphan (it never lists as an alert).
+		if rec.mode == captureVideo {
+			_ = os.Remove(filepath.Join(c.clipDirPath(), rec.thumbName()))
+		}
+		setNote(fmt.Sprintf(
+			"video clip discarded (%s after %.1fs — under 2s of frames)",
+			reason, secs), false)
+		return
+	}
+	dir := c.clipDirPath()
+	outPath := filepath.Join(dir, rec.mp4Name())
+	encode := c.encodeClip
+	if encode == nil {
+		encode = encodeClipFFmpeg
+	}
+	c.mu.Lock()
+	ffmpeg := c.ffmpegPath
+	c.mu.Unlock()
+	if ffmpeg == "" {
+		ffmpeg = findFFmpeg(exec.LookPath, os.Stat)
+	}
+	if err := encode(ffmpeg, rec.frames, rec.fps, outPath); err != nil {
+		if rec.mode == captureVideo {
+			_ = os.Remove(filepath.Join(dir, rec.thumbName()))
+		}
+		setNote("video clip failed: "+err.Error(), true)
+		return
+	}
+	partial := ""
+	if reason != "complete" {
+		partial = fmt.Sprintf(" (partial, %s)", reason)
+	}
+	note := fmt.Sprintf("video saved on Mac: %s (%.0fs%s)",
+		outPath, secs, partial)
+	if _, err := retainClips(dir, clipRetention); err != nil {
+		note += "; clip retention failed: " + err.Error()
+	}
+	doneEncoding()
+	setNote(note, false)
+	// Best-effort upload after encode; never blocks the alert
+	// (the watch already buzzed with the snapshot frame).
+	if c.upload != nil {
+		if data, err := os.ReadFile(outPath); err != nil {
+			note += "; CybermanServer clip save failed (" + err.Error() + ")"
+		} else if err := c.upload(rec.mp4Name(), data); err != nil {
+			note += "; CybermanServer clip save failed (" + err.Error() + ")"
 		} else {
-			notes = append(notes, "Mac save failed: "+err.Error())
+			note += "; saved to CybermanServer /files/" + rec.mp4Name()
 		}
 	}
-	if c.upload != nil {
-		if err := c.upload(name, jpegBytes); err == nil {
-			notes = append(notes, "saved to CybermanServer /files/"+name)
-		} else {
-			notes = append(notes, "CybermanServer save failed ("+err.Error()+")")
+	setNote(note, false)
+}
+
+// fireAlert runs the immediate motion side effects per capture
+// mode (v1.8.8):
+//   - photo / photo_video: save the jpg on the Mac and upload it
+//     to CybermanServer (best effort), buzz the watch with it.
+//   - video: no photo alert item is saved or uploaded; the frame
+//     is kept locally only as mac-motion-STAMP-thumb.jpg (the
+//     clip's thumbnail, never a standalone alert) and the watch
+//     still buzzes with the snapshot frame.
+//
+// The clip itself (photo_video/video) was already buffering from
+// processFrame and finalizes on its own timer.
+func (c *macCamera) fireAlert(ev *motionEvent) {
+	jpegBytes, now := ev.frame, ev.now
+	notes := []string{}
+	if ev.mode == captureVideo {
+		if c.saveSnapshot != nil {
+			thumb := ev.base + "-thumb.jpg"
+			if _, err := c.saveSnapshot(thumb, jpegBytes); err != nil {
+				notes = append(notes,
+					"Mac thumbnail save failed: "+err.Error())
+			}
+		}
+		notes = append(notes, fmt.Sprintf(
+			"recording %ds video clip %s.mp4", clipSeconds, ev.base))
+	} else {
+		name := ev.base + ".jpg"
+		if c.saveSnapshot != nil {
+			if path, err := c.saveSnapshot(name, jpegBytes); err == nil {
+				notes = append(notes, "saved on Mac: "+path)
+			} else {
+				notes = append(notes, "Mac save failed: "+err.Error())
+			}
+		}
+		if c.upload != nil {
+			if err := c.upload(name, jpegBytes); err == nil {
+				notes = append(notes,
+					"saved to CybermanServer /files/"+name)
+			} else {
+				notes = append(notes,
+					"CybermanServer save failed ("+err.Error()+")")
+			}
+		}
+		if ev.mode == capturePhotoVideo {
+			notes = append(notes, fmt.Sprintf(
+				"recording %ds video clip %s.mp4", clipSeconds, ev.base))
 		}
 	}
 	text := "📹 Motion on Mac camera — " + now.Format("3:04:05 PM")
@@ -837,9 +1117,10 @@ func saveSnapshotLocal(name string, jpegBytes []byte) (string, error) {
 	return path, nil
 }
 
-// uploadToServer posts a snapshot to CybermanServer /files/upload
-// (multipart field "file", same API the phone uses).
-func (s *server) uploadToServer(name string, jpegBytes []byte) error {
+// uploadToServer posts a snapshot or video clip to
+// CybermanServer /files/upload (multipart field "file", same API
+// the phone uses). Clips get a longer timeout than snapshots.
+func (s *server) uploadToServer(name string, data []byte) error {
 	st := s.settings.get()
 	if strings.TrimSpace(st.ServerHost) == "" {
 		return fmt.Errorf("CybermanServer host not set in Settings")
@@ -850,12 +1131,16 @@ func (s *server) uploadToServer(name string, jpegBytes []byte) error {
 	if err != nil {
 		return err
 	}
-	if _, err := part.Write(jpegBytes); err != nil {
+	if _, err := part.Write(data); err != nil {
 		return err
 	}
 	_ = mw.Close()
 	url := fmt.Sprintf("http://%s:%d/files/upload", st.ServerHost, st.ServerPort)
-	client := &http.Client{Timeout: 15 * time.Second}
+	timeout := 15 * time.Second
+	if strings.HasSuffix(strings.ToLower(name), ".mp4") || len(data) > 1<<20 {
+		timeout = 60 * time.Second
+	}
+	client := &http.Client{Timeout: timeout}
 	req, err := http.NewRequest(http.MethodPost, url, &body)
 	if err != nil {
 		return err
@@ -950,6 +1235,42 @@ func (s *server) handleMacCameraSensitivity(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	s.macCam.setSensitivity(sens)
+	writeJSON(w, 200, map[string]any{
+		"ok": true, "macCamera": s.macCam.status(),
+	})
+}
+
+// handleMacCameraCaptureMode (v1.8.8): POST
+// {"captureMode":"photo|photo_video|video"} from the local UI or
+// the LAN endpoint (phone dashboard). Strict validation —
+// bogus/missing is 400 and changes nothing. Persists to settings
+// (0600) so it survives restart, then applies live (next alert).
+func (s *server) handleMacCameraCaptureMode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]any{
+			"ok": false, "error": "POST only"})
+		return
+	}
+	var req struct {
+		CaptureMode string `json:"captureMode"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	mode, ok := parseCaptureMode(req.CaptureMode)
+	if !ok {
+		writeJSON(w, 400, map[string]any{
+			"ok":    false,
+			"error": `captureMode must be "photo", "photo_video", or "video"`})
+		return
+	}
+	if s.settings != nil {
+		if err := s.settings.setMacCameraCaptureMode(mode); err != nil {
+			writeJSON(w, 500, map[string]any{
+				"ok":    false,
+				"error": "couldn't save capture mode: " + err.Error()})
+			return
+		}
+	}
+	s.macCam.setCaptureMode(mode)
 	writeJSON(w, 200, map[string]any{
 		"ok": true, "macCamera": s.macCam.status(),
 	})
