@@ -3,7 +3,7 @@
 Mac control panel for Joseph's Cyberman setup: phone, watch bridge,
 lights, texts, music, clipboard history, Spark, and security
 cameras (phone + Mac webcam). Dark navy/teal dashboard
-(v1.5.1 layout: sidebar nav, status strip, card grid, live
+(v1.6.0 layout: strict 3-column mockup grid, sidebar nav, status strip, live
 activity log, real Mac CPU/RAM/disk gauges), matching
 CybermanWatch v1.5+.
 
@@ -99,7 +99,7 @@ fallback, and "no lyrics found" is stated honestly. Only
 title/artist/album/duration leave the Mac, and results are cached
 per track.
 
-## Dashboard (v1.5.1)
+## Dashboard (v1.6.0)
 
 Sidebar nav scrolls to each card; the top bar shows an aggregate
 SYSTEM ONLINE / PARTIALLY ONLINE / OFFLINE pill and a live clock.

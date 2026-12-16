@@ -22,16 +22,16 @@ func TestPhotoButtonsChooseCamera(t *testing.T) {
 	}
 }
 
-// v1.5.1 dashboard layout (masonry packing, no row gaps) matching Joseph's mockup: sidebar nav with
+// v1.6.0 dashboard layout (strict 3-column equal grid, mockup rows) matching Joseph's mockup: sidebar nav with
 // anchors, top bar, status strip, card grid, activity + system cards.
-func TestDashboardLayoutV151(t *testing.T) {
+func TestDashboardLayoutV160(t *testing.T) {
 	for _, want := range []string{
 		`class="sidebar"`, `id="sideNav"`,
 		`href="#dashboard"`, `href="#card-phone"`, `href="#card-cameras"`,
 		`href="#card-lights"`, `href="#card-music"`, `href="#card-texts"`,
 		`href="#card-clipboard"`, `href="#card-spark"`, `href="#card-mac"`,
 		`href="#card-settings"`,
-		`Connected Services`, `Command Center <span id="ccVer">v1.5.1</span>`,
+		`Connected Services`, `Command Center <span id="ccVer">v1.6.0</span>`,
 		`CYBERMAN`, `COMMAND CENTER`,
 		`Phone · Watch · Lights · Cameras · Mac — One Place`,
 		`id="sysPill"`, `SYSTEM ONLINE`, `id="clock"`,
@@ -43,9 +43,11 @@ func TestDashboardLayoutV151(t *testing.T) {
 		`id="card-activity"`, `LIVE ACTIVITY`, `id="activity"`,
 		`id="card-system"`, `SYSTEM STATUS`,
 		`id="gCpu"`, `id="gRam"`, `id="gDisk"`, `id="gWifi"`, `id="gWifiSsid"`,
-		`class="herorow"`, `class="masonry"`, `.masonry{columns:2`,
-		`break-inside:avoid`, `.camrow{display:grid;grid-template-columns:repeat(2`,
-		`class="musiccols"`, `.musiccols{display:grid`, `@media(max-width:1020px){.strip`,
+		`class="grid3"`, `.grid3{display:grid;grid-template-columns:repeat(3`,
+		`@media(max-width:1100px){.grid3{grid-template-columns:repeat(2`,
+		`@media(max-width:720px){.grid3{grid-template-columns:minmax(0,1fr)}`,
+		`class="scenic"`, `class="moon"`,
+		`class="musiccols"`, `@media(max-width:1020px){.strip`,
 		`IP (Phone)`, `IP (Mac)`, `Mac uptime`,
 		`PHONE SECURITY CAMERA`, `MAC CAMERA`,
 		`livebadge`, `LIVE`,
@@ -62,9 +64,20 @@ func TestDashboardLayoutV151(t *testing.T) {
 			t.Fatalf("uiHTML missing %q", want)
 		}
 	}
+	// strict mockup row order in the grid
+	order := []string{`id="card-phone"`, `id="card-cameras"`, `id="card-maccamera"`, `id="card-music"`, `id="card-lights"`, `id="card-texts"`, `id="card-clipboard"`, `id="card-spark"`, `id="card-mac"`, `id="card-settings"`, `id="card-activity"`, `id="card-system"`}
+	pos := -1
+	for _, id := range order {
+		next := strings.Index(uiHTML[pos+1:], id)
+		if next < 0 {
+			t.Fatalf("card %q out of mockup order", id)
+		}
+		pos += 1 + next
+	}
 	for _, banned := range []string{
 		"49%", "192.168.254.80", "Like a Rolling Stone",
-		"Text from Mom", "Kelvin A19", ">12%<", ">48%<", ">62%<", "v1.4.0", "v1.5.0",
+		"Text from Mom", "Kelvin A19", ">12%<", ">48%<", ">62%<", "v1.4.0", "v1.5.0", "v1.5.1",
+		`class="herorow"`, `class="masonry"`, `class="camrow"`,
 	} {
 		if strings.Contains(uiHTML, banned) {
 			t.Fatalf("uiHTML contains fake mockup data %q", banned)
@@ -73,7 +86,7 @@ func TestDashboardLayoutV151(t *testing.T) {
 }
 
 // All v1.3 controls must still be wired.
-func TestAllControlsWiredV151(t *testing.T) {
+func TestAllControlsWiredV160(t *testing.T) {
 	for _, want := range []string{
 		`act('/api/ring')`, `act('/api/battery')`,
 		`phoneCamArm(false)`, `phoneCamArm(true)`, `phoneCamDisarm()`,
