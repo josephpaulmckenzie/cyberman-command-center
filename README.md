@@ -1,10 +1,11 @@
 # Cyberman Command Center
 
 Mac control panel for Joseph's Cyberman setup: phone, watch bridge,
-lights, texts, music, clipboard history, Spark. Dark charcoal/silver/
+lights, texts, music, clipboard history, Spark, and security
+cameras (phone + Mac webcam). Dark charcoal/silver/
 teal, matching CybermanWatch v1.5+.
 
-See `DESIGN.md` for architecture + the CybermanWatch v1.9 phone-API spec
+See `DESIGN.md` for architecture + the CybermanWatch phone-API spec
 this app is built against.
 
 ## Run it (Intel Mac)
@@ -34,6 +35,56 @@ your browser. Settings live in `~/.cyberman-command-center/config.json`.
    into Settings here → Save. Phone/lights/texts/music/photo/clips/
    Spark cards light up. The API only runs while the bridge runs;
    regenerating the token revokes the old one.
+
+## Security cameras (v1.3)
+
+**Phone Security Camera card** (needs CybermanWatch v2.0.0): Arm
+rear / Arm front / Disarm the phone's motion alerts, Live view
+(~2-3 fps polling over home Wi-Fi), motion status + last alert,
+Save snapshot (.jpg) of the live frame. Same wrist commands exist:
+`camera arm`, `camera arm front`, `camera off`, `camera status`.
+
+**Mac Camera card**: the MacBook webcam watches the room. Arm =
+motion detection (max 1 alert/min); motion saves a snapshot in
+`~/.cyberman-command-center/snapshots/`, uploads it to
+CybermanServer `/files/` (Settings: CybermanServer IP, default
+192.168.254.82:8000), and buzzes your watch with the photo through
+the phone (`POST /api/notify` — phone IP/token must be set above).
+Preview shows the live webcam; Save snapshot (.jpg) downloads the
+current frame and saves it on the Mac.
+
+Mac camera requirements, honestly:
+- **ffmpeg** does the capturing (AVFoundation). Install with
+  MacPorts: `sudo port install ffmpeg` (lands at
+  `/opt/local/bin/ffmpeg`; Command Center checks PATH plus
+  `/opt/local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`).
+  Homebrew alternative: `brew install ffmpeg`.
+- First arm/preview may prompt for **Camera permission** — allow
+  it, or check System Settings → Privacy & Security → Camera.
+- The **green camera light stays on** while armed or previewing.
+- Device index 0 is usually the FaceTime camera; change it in
+  Settings if another capture device is first (status shows the
+  device name once running).
+- No audio. Low light = weak detection. Pets/curtains/TV flicker
+  can false-positive; the 60s cooldown caps alert spam.
+
+## Music player + lyrics (v1.3)
+
+The Music card is a real player: album art (when the playing app
+provides it and it's small; otherwise a Cyberman placeholder),
+track/artist/album, progress bar, round **Replay** (restarts the
+song — seek-to-start, Pandora-friendly) / **Play-Pause** (icon
+switches with state) / **Skip** buttons, volume slider, and
+play-artist search. Now-playing comes from the phone's active
+MediaSession (`/api/music/nowplaying`, CybermanWatch v2.0.0);
+apps that don't publish metadata show honestly as unknown.
+Wrist: `replay` restarts the song, `volume 50` sets level.
+
+**Lyrics** come from the free LRCLIB API (no key): synced lyrics
+highlight the current line as the song plays, plain lyrics are the
+fallback, and "no lyrics found" is stated honestly. Only
+title/artist/album/duration leave the Mac, and results are cached
+per track.
 
 ## Build from source
 ```bash

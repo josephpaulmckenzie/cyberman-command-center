@@ -117,3 +117,40 @@ has no Xcode build step in his flow today. Options, in order:
 3. SwiftUI rewrite — only if a Mac build machine enters the picture.
 
 Mockup: `command-center-mockup.png` (menu-bar dropdown + card window).
+
+
+## v1.3 security cameras (implemented)
+
+- Phone: CybermanWatch v2.0.0 adds `/api/camera/arm|disarm|start|
+  stop|frame|status` (token auth + lockout, same as the rest of the
+  phone API) and `POST /api/notify {text, photoBase64?, caption?}`
+  (rate-limited 6/min, ~5MB body cap for the snapshot; every other
+  route stays 64KB). `/api/status` gains a `camera` object. Motion
+  alerts go phone -> Telegram -> watch directly, snapshot saved to
+  CybermanServer `/files/upload` best-effort. Armed state persists
+  across bridge restarts by design; live view does not and
+  auto-stops after ~60s unpolled. One Camera2 session/facing is
+  shared by armed + live; one-shot `photo` snaps from it.
+- Command Center: Phone Security Camera card (arm/live/status/
+  save .jpg; `/api/camera` added to the proxy allowlist, `/api/
+  notify` deliberately NOT proxyable from the UI) and Mac Camera
+  card. Mac capture = external ffmpeg AVFoundation MJPEG stream
+  (~2fps, stdlib-only Go, no cgo), detected in PATH +
+  `/opt/local/bin` (MacPorts) + `/opt/homebrew/bin` +
+  `/usr/local/bin`, with a looser-args retry and honest
+  permission/missing-ffmpeg errors. Motion = same mean-normalized
+  32x24 grid diff + 2-sample/60s gate as the phone. On motion:
+  local snapshot (`~/.cyberman-command-center/snapshots`, 0600),
+  CybermanServer upload, phone `/api/notify` watch alert.
+  Settings gain `serverHost`/`serverPort`/`macCameraDevice`.
+
+- Music player: phone `GET/POST /api/music/nowplaying` (MediaSession
+  title/artist/album/app/playing/position/duration/volume; album
+  art downscaled <=256px JPEG, omitted honestly when absent or
+  >~160KB base64; `/api/status` carries nowPlaying without art).
+  `replay` action/command = seekTo(0) when ACTION_SEEK_TO, else
+  skipToPrevious. `setVolume {level}` / wrist `volume 50`.
+  Lyrics: Command Center server-side LRCLIB client
+  (`/api/ui/lyrics`), /api/get then /api/search best-duration
+  match, per-track cache, LRC parse + current-line highlight;
+  only title/artist/album/duration leave the Mac.

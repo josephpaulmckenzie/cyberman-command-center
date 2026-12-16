@@ -1,0 +1,748 @@
+package main
+
+// Mac-as-camera (v1.3): the MacBook webcam watches the room.
+//
+// Capture route: Go stdlib only + no cgo/macOS SDK in the build VM,
+// so frames come from an external ffmpeg (AVFoundation input)
+// streaming MJPEG to stdout at ~2 fps. ffmpeg is detected at
+// runtime — PATH first, then the usual install locations including
+// MacPorts (/opt/local/bin, Joseph's setup). If it is missing the
+// card shows exact install instructions instead of failing silently.
+//
+// Motion: same mean-normalized frame-diff idea as the phone
+// (32x24 gray grid, 2 consecutive hits, 60s alert cooldown). On
+// motion: snapshot saved under ~/.cyberman-command-center/snapshots,
+// best-effort upload to CybermanServer /files/, and an alert via
+// the phone's POST /api/notify so the watch buzzes with the photo.
+//
+// macOS shows the green camera light the whole time capture runs,
+// and the first arm may prompt for Camera permission
+// (System Settings -> Privacy & Security -> Camera).
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/jpeg"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// ffmpegSetupText is shown when ffmpeg is not found. MacPorts first:
+// that is Joseph's package manager (no Homebrew on his Mac).
+const ffmpegSetupText = "ffmpeg not found — the Mac camera needs it. " +
+	"Install with MacPorts: sudo port install ffmpeg " +
+	"(that puts it at /opt/local/bin/ffmpeg), then arm again. " +
+	"If you use Homebrew instead: brew install ffmpeg."
+
+var ffmpegExtraPaths = []string{
+	"/opt/local/bin/ffmpeg",    // MacPorts
+	"/opt/homebrew/bin/ffmpeg", // Homebrew (Apple Silicon)
+	"/usr/local/bin/ffmpeg",    // Homebrew (Intel) / manual
+}
+
+// findFFmpeg locates ffmpeg via PATH, then known install dirs.
+// lookPath/stat are injected for tests.
+func findFFmpeg(lookPath func(string) (string, error),
+	stat func(string) (os.FileInfo, error)) string {
+	if p, err := lookPath("ffmpeg"); err == nil && p != "" {
+		return p
+	}
+	for _, p := range ffmpegExtraPaths {
+		if fi, err := stat(p); err == nil && !fi.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
+
+type videoDevice struct {
+	Index int
+	Name  string
+}
+
+var avDeviceLine = regexp.MustCompile(`\[(\d+)\]\s+(.+?)\s*$`)
+
+// parseAVFoundationDevices extracts the video device list from
+// `ffmpeg -f avfoundation -list_devices true -i ""` stderr.
+func parseAVFoundationDevices(stderr string) []videoDevice {
+	var out []videoDevice
+	inVideo := false
+	for _, line := range strings.Split(stderr, "\n") {
+		if strings.Contains(line, "AVFoundation video devices") {
+			inVideo = true
+			continue
+		}
+		if strings.Contains(line, "AVFoundation audio devices") {
+			break
+		}
+		if !inVideo {
+			continue
+		}
+		m := avDeviceLine.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		idx, err := strconv.Atoi(m[1])
+		if err != nil {
+			continue
+		}
+		out = append(out, videoDevice{Index: idx, Name: m[2]})
+	}
+	return out
+}
+
+// jpegFrameSplitter splits an MJPEG byte stream (concatenated JPEGs)
+// into complete frames as chunks arrive.
+type jpegFrameSplitter struct {
+	buf []byte
+}
+
+func (s *jpegFrameSplitter) feed(chunk []byte) [][]byte {
+	s.buf = append(s.buf, chunk...)
+	var frames [][]byte
+	for {
+		start := bytes.Index(s.buf, []byte{0xFF, 0xD8})
+		if start < 0 {
+			// Keep a trailing 0xFF: it may be half of the next SOI.
+			if n := len(s.buf); n > 0 && s.buf[n-1] == 0xFF {
+				s.buf = s.buf[n-1:]
+			} else {
+				s.buf = s.buf[:0]
+			}
+			return frames
+		}
+		if start > 0 {
+			s.buf = s.buf[start:]
+		}
+		end := bytes.Index(s.buf[2:], []byte{0xFF, 0xD9})
+		if end < 0 {
+			// Incomplete frame; guard against unbounded growth.
+			if len(s.buf) > 8<<20 {
+				s.buf = s.buf[:0]
+			}
+			return frames
+		}
+		frameEnd := 2 + end + 2
+		frame := make([]byte, frameEnd)
+		copy(frame, s.buf[:frameEnd])
+		frames = append(frames, frame)
+		s.buf = s.buf[frameEnd:]
+	}
+}
+
+// --- motion diff (mirrors phone MotionLogic) ---
+
+const (
+	macGridW = 32
+	macGridH = 24
+)
+
+// grayGrid downsamples an image to a 32x24 mean-brightness grid.
+func grayGrid(img image.Image) []int {
+	b := img.Bounds()
+	grid := make([]int, macGridW*macGridH)
+	counts := make([]int, macGridW*macGridH)
+	for y := b.Min.Y; y < b.Max.Y; y += 2 {
+		gy := (y - b.Min.Y) * macGridH / maxInt(1, b.Dy())
+		if gy >= macGridH {
+			gy = macGridH - 1
+		}
+		for x := b.Min.X; x < b.Max.X; x += 2 {
+			gx := (x - b.Min.X) * macGridW / maxInt(1, b.Dx())
+			if gx >= macGridW {
+				gx = macGridW - 1
+			}
+			r, g, bl, _ := img.At(x, y).RGBA()
+			luma := (299*int(r>>8) + 587*int(g>>8) + 114*int(bl>>8)) / 1000
+			grid[gy*macGridW+gx] += luma
+			counts[gy*macGridW+gx]++
+		}
+	}
+	for i := range grid {
+		if counts[i] > 0 {
+			grid[i] /= counts[i]
+		}
+	}
+	return grid
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// changedFraction: fraction of cells whose brightness moved by more
+// than pixelDelta after removing the global mean shift (so lights
+// switching on/off do not read as motion).
+func changedFraction(prev, cur []int, pixelDelta int) float64 {
+	if len(prev) == 0 || len(prev) != len(cur) {
+		return 0
+	}
+	sum := 0
+	for i := range prev {
+		sum += cur[i] - prev[i]
+	}
+	meanShift := float64(sum) / float64(len(prev))
+	changed := 0
+	for i := range prev {
+		d := float64(cur[i]-prev[i]) - meanShift
+		if d > float64(pixelDelta) || d < -float64(pixelDelta) {
+			changed++
+		}
+	}
+	return float64(changed) / float64(len(prev))
+}
+
+func isMotion(prev, cur []int) bool {
+	// Medium sensitivity, matching the phone default.
+	return changedFraction(prev, cur, 28) >= 0.025
+}
+
+// motionGate: 2 consecutive motion samples to alert, 60s cooldown.
+type motionGate struct {
+	cooldownMs int64
+	needed     int
+	consec     int
+	lastAlert  int64
+}
+
+func (g *motionGate) feed(motion bool, nowMs int64) bool {
+	if !motion {
+		g.consec = 0
+		return false
+	}
+	g.consec++
+	if g.consec < g.needed {
+		return false
+	}
+	if g.lastAlert != 0 && nowMs-g.lastAlert < g.cooldownMs {
+		g.consec = 0
+		return false
+	}
+	g.consec = 0
+	g.lastAlert = nowMs
+	return true
+}
+
+// --- camera controller ---
+
+type macCamera struct {
+	mu sync.Mutex
+
+	armed   bool // motion alerts on
+	preview bool // live preview wanted
+	running bool // ffmpeg capture process alive
+
+	ffmpegPath string
+	deviceIdx  int
+	deviceName string
+
+	lastFrame  []byte
+	frameAt    time.Time
+	frameSeq   int64
+	lastMotion time.Time
+	alertCount int
+	lastError  string
+	lastNote   string
+
+	cmd    *exec.Cmd
+	gen    int // capture generation; stale readers check it
+	gate   motionGate
+	prev   []int
+	lastSm time.Time
+
+	// injected side effects (wired in newServer; fakes in tests)
+	notify       func(text string, jpeg []byte) error
+	saveSnapshot func(name string, jpeg []byte) (string, error)
+	upload       func(name string, jpeg []byte) error
+	devicePref   func() int
+}
+
+func newMacCamera() *macCamera {
+	return &macCamera{
+		deviceIdx: -1,
+		gate:      motionGate{cooldownMs: 60_000, needed: 2},
+	}
+}
+
+func (c *macCamera) status() map[string]any {
+	if c == nil {
+		return map[string]any{"armed": false, "running": false}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	st := map[string]any{
+		"armed":       c.armed,
+		"preview":     c.preview,
+		"running":     c.running,
+		"ffmpegPath":  c.ffmpegPath,
+		"deviceIndex": c.deviceIdx,
+		"deviceName":  c.deviceName,
+		"frameSeq":    c.frameSeq,
+		"alertCount":  c.alertCount,
+		"lastError":   c.lastError,
+		"lastNote":    c.lastNote,
+	}
+	if !c.frameAt.IsZero() {
+		st["frameAtMs"] = c.frameAt.UnixMilli()
+	}
+	if !c.lastMotion.IsZero() {
+		st["lastMotionAtMs"] = c.lastMotion.UnixMilli()
+	}
+	return st
+}
+
+// setArmed / setPreview toggle intent and reconcile the capture
+// process. Returns an error string to show Joseph, or "".
+func (c *macCamera) setArmed(on bool) string {
+	c.mu.Lock()
+	c.armed = on
+	if on {
+		c.prev = nil
+		c.gate = motionGate{cooldownMs: 60_000, needed: 2}
+	}
+	c.mu.Unlock()
+	return c.reconcile()
+}
+
+func (c *macCamera) setPreview(on bool) string {
+	c.mu.Lock()
+	c.preview = on
+	c.mu.Unlock()
+	return c.reconcile()
+}
+
+func (c *macCamera) reconcile() string {
+	c.mu.Lock()
+	want := c.armed || c.preview
+	running := c.running
+	c.mu.Unlock()
+	if want && !running {
+		return c.startCapture()
+	}
+	if !want && running {
+		c.stopCapture()
+	}
+	return ""
+}
+
+func (c *macCamera) startCapture() string {
+	ffmpeg := findFFmpeg(exec.LookPath, os.Stat)
+	if ffmpeg == "" {
+		c.mu.Lock()
+		c.lastError = ffmpegSetupText
+		c.mu.Unlock()
+		return ffmpegSetupText
+	}
+	devices := listDevices(ffmpeg)
+	pref := 0
+	if c.devicePref != nil {
+		pref = c.devicePref()
+	}
+	dev := videoDevice{Index: pref, Name: ""}
+	for _, d := range devices {
+		if d.Index == pref {
+			dev = d
+			break
+		}
+	}
+	if len(devices) > 0 && dev.Name == "" {
+		// Preferred index not present: use the first real device.
+		dev = devices[0]
+	}
+
+	c.mu.Lock()
+	c.ffmpegPath = ffmpeg
+	c.deviceIdx = dev.Index
+	c.deviceName = dev.Name
+	c.gen++
+	gen := c.gen
+	c.mu.Unlock()
+
+	go c.captureLoop(ffmpeg, dev.Index, gen)
+	return ""
+}
+
+func listDevices(ffmpeg string) []videoDevice {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, ffmpeg,
+		"-hide_banner", "-f", "avfoundation", "-list_devices", "true",
+		"-i", "")
+	out, _ := cmd.CombinedOutput() // exits nonzero by design
+	return parseAVFoundationDevices(string(out))
+}
+
+// captureLoop runs ffmpeg MJPEG -> stdout, retrying once with looser
+// format args if the strict attempt dies before producing a frame
+// (webcams disagree about supported size/framerate combos).
+func (c *macCamera) captureLoop(ffmpeg string, deviceIdx, gen int) {
+	input := fmt.Sprintf("%d:none", deviceIdx)
+	attempts := [][]string{
+		{"-hide_banner", "-loglevel", "error", "-f", "avfoundation",
+			"-framerate", "30", "-video_size", "640x480", "-i", input,
+			"-vf", "fps=2", "-f", "image2pipe", "-vcodec", "mjpeg",
+			"-q:v", "5", "-"},
+		{"-hide_banner", "-loglevel", "error", "-f", "avfoundation",
+			"-i", input,
+			"-vf", "fps=2,scale=640:-2", "-f", "image2pipe",
+			"-vcodec", "mjpeg", "-q:v", "5", "-"},
+	}
+	for i, args := range attempts {
+		frames, errText := c.runCapture(ffmpeg, args, gen)
+		if frames > 0 {
+			// It worked, then ended (disarm/stop kills it, or the
+			// camera went away). Only report if still wanted.
+			c.mu.Lock()
+			want := (c.armed || c.preview) && gen == c.gen
+			c.running = false
+			if want && c.lastError == "" {
+				c.lastError = "Mac camera stream ended" +
+					ternary(errText != "", ": "+errText, "")
+			}
+			c.mu.Unlock()
+			return
+		}
+		if i == len(attempts)-1 {
+			c.mu.Lock()
+			if gen == c.gen {
+				c.running = false
+				c.lastError = captureErrorText(errText)
+			}
+			c.mu.Unlock()
+			return
+		}
+		// No frames on this attempt: try the looser args, unless
+		// Joseph disarmed meanwhile.
+		c.mu.Lock()
+		want := (c.armed || c.preview) && gen == c.gen
+		c.mu.Unlock()
+		if !want {
+			return
+		}
+	}
+}
+
+func ternary(cond bool, a, b string) string {
+	if cond {
+		return a
+	}
+	return b
+}
+
+func captureErrorText(stderrTail string) string {
+	low := strings.ToLower(stderrTail)
+	if strings.Contains(low, "not authorized") ||
+		strings.Contains(low, "permission") ||
+		strings.Contains(low, "access denied") {
+		return "macOS denied camera access. Open System Settings -> " +
+			"Privacy & Security -> Camera, allow it, then arm again."
+	}
+	if stderrTail != "" {
+		return "Mac camera failed to start: " + stderrTail
+	}
+	return "Mac camera failed to start (no frames from ffmpeg). " +
+		"Check System Settings -> Privacy & Security -> Camera, " +
+		"and that no other app is holding the webcam."
+}
+
+// runCapture spawns one ffmpeg attempt and pumps frames until it
+// exits or is killed. Returns frames seen + stderr tail.
+func (c *macCamera) runCapture(ffmpeg string, args []string, gen int) (int, string) {
+	cmd := exec.Command(ffmpeg, args...)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return 0, err.Error()
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return 0, err.Error()
+	}
+	c.mu.Lock()
+	if gen != c.gen {
+		c.mu.Unlock()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return 0, ""
+	}
+	c.cmd = cmd
+	c.running = true
+	c.lastError = ""
+	c.mu.Unlock()
+
+	splitter := &jpegFrameSplitter{}
+	buf := make([]byte, 64*1024)
+	frames := 0
+	for {
+		n, rerr := stdout.Read(buf)
+		if n > 0 {
+			for _, frame := range splitter.feed(buf[:n]) {
+				frames++
+				c.processFrame(frame, time.Now())
+			}
+		}
+		if rerr != nil {
+			break
+		}
+	}
+	_ = cmd.Wait()
+	tail := strings.TrimSpace(stderr.String())
+	if len(tail) > 300 {
+		tail = tail[len(tail)-300:]
+	}
+	return frames, tail
+}
+
+func (c *macCamera) stopCapture() {
+	c.mu.Lock()
+	c.gen++ // invalidate the running loop
+	cmd := c.cmd
+	c.cmd = nil
+	c.running = false
+	c.mu.Unlock()
+	if cmd != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+}
+
+// processFrame stores the latest frame and, while armed, runs
+// throttled motion detection. Alert side effects run async so a
+// slow phone/server never stalls the frame pump.
+func (c *macCamera) processFrame(jpegBytes []byte, now time.Time) {
+	c.mu.Lock()
+	c.lastFrame = jpegBytes
+	c.frameAt = now
+	c.frameSeq++
+	armed := c.armed
+	sample := armed && now.Sub(c.lastSm) >= 400*time.Millisecond
+	if sample {
+		c.lastSm = now
+	}
+	c.mu.Unlock()
+	if !sample {
+		return
+	}
+	img, err := jpeg.Decode(bytes.NewReader(jpegBytes))
+	if err != nil {
+		return
+	}
+	grid := grayGrid(img)
+	c.mu.Lock()
+	prev := c.prev
+	c.prev = grid
+	if prev == nil {
+		c.mu.Unlock()
+		return // baseline frame only
+	}
+	alert := c.gate.feed(isMotion(prev, grid), now.UnixMilli())
+	if alert {
+		c.lastMotion = now
+		c.alertCount++
+	}
+	c.mu.Unlock()
+	if alert {
+		go c.fireAlert(jpegBytes, now)
+	}
+}
+
+func (c *macCamera) fireAlert(jpegBytes []byte, now time.Time) {
+	name := "mac-motion-" + now.Format("20060102-150405") + ".jpg"
+	notes := []string{}
+	if c.saveSnapshot != nil {
+		if path, err := c.saveSnapshot(name, jpegBytes); err == nil {
+			notes = append(notes, "saved on Mac: "+path)
+		} else {
+			notes = append(notes, "Mac save failed: "+err.Error())
+		}
+	}
+	if c.upload != nil {
+		if err := c.upload(name, jpegBytes); err == nil {
+			notes = append(notes, "saved to CybermanServer /files/"+name)
+		} else {
+			notes = append(notes, "CybermanServer save failed ("+err.Error()+")")
+		}
+	}
+	text := "📹 Motion on Mac camera — " + now.Format("3:04:05 PM")
+	if len(notes) > 0 {
+		text += "\n" + strings.Join(notes, "\n")
+	}
+	note := strings.Join(notes, "; ")
+	if c.notify != nil {
+		if err := c.notify(text, jpegBytes); err != nil {
+			note += ternary(note != "", "; ", "") +
+				"watch alert failed: " + err.Error()
+		} else {
+			note += ternary(note != "", "; ", "") + "watch alerted"
+		}
+	}
+	c.mu.Lock()
+	c.lastNote = note
+	c.mu.Unlock()
+}
+
+func (c *macCamera) frame() ([]byte, int64, time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.lastFrame, c.frameSeq, c.frameAt
+}
+
+// --- side-effect implementations (wired to settings) ---
+
+func snapshotsDir() string {
+	return filepath.Join(configDir(), "snapshots")
+}
+
+func saveSnapshotLocal(name string, jpegBytes []byte) (string, error) {
+	dir := snapshotsDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, jpegBytes, 0o600); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// uploadToServer posts a snapshot to CybermanServer /files/upload
+// (multipart field "file", same API the phone uses).
+func (s *server) uploadToServer(name string, jpegBytes []byte) error {
+	st := s.settings.get()
+	if strings.TrimSpace(st.ServerHost) == "" {
+		return fmt.Errorf("CybermanServer host not set in Settings")
+	}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, err := mw.CreateFormFile("file", name)
+	if err != nil {
+		return err
+	}
+	if _, err := part.Write(jpegBytes); err != nil {
+		return err
+	}
+	_ = mw.Close()
+	url := fmt.Sprintf("http://%s:%d/files/upload", st.ServerHost, st.ServerPort)
+	client := &http.Client{Timeout: 15 * time.Second}
+	req, err := http.NewRequest(http.MethodPost, url, &body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("server returned %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// notifyPhone forwards an alert to the paired Telegram chat through
+// the phone API, so it buzzes the watch.
+func (s *server) notifyPhone(text string, jpegBytes []byte) error {
+	st := s.settings.get()
+	if strings.TrimSpace(st.PhoneHost) == "" || st.PhoneToken == "" {
+		return fmt.Errorf("phone IP/token not set in Settings")
+	}
+	client := newClient(st.PhoneHost, st.PhonePort, st.PhoneToken)
+	client.hc = &http.Client{Timeout: 20 * time.Second}
+	_, err := client.post("/api/notify", map[string]any{
+		"text":        text,
+		"caption":     text,
+		"photoBase64": base64.StdEncoding.EncodeToString(jpegBytes),
+	})
+	return err
+}
+
+// --- UI handlers (localhost only, like the rest of Command Center) ---
+
+func (s *server) handleMacCameraStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]any{"ok": true, "macCamera": s.macCam.status()})
+}
+
+func decodeOn(r *http.Request) bool {
+	var req struct {
+		On    *bool `json:"on"`
+		Armed *bool `json:"armed"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	if req.On != nil {
+		return *req.On
+	}
+	if req.Armed != nil {
+		return *req.Armed
+	}
+	return true
+}
+
+func (s *server) handleMacCameraArm(w http.ResponseWriter, r *http.Request) {
+	errText := s.macCam.setArmed(decodeOn(r))
+	writeJSON(w, 200, map[string]any{
+		"ok": errText == "", "error": errText,
+		"macCamera": s.macCam.status(),
+	})
+}
+
+func (s *server) handleMacCameraPreview(w http.ResponseWriter, r *http.Request) {
+	errText := s.macCam.setPreview(decodeOn(r))
+	writeJSON(w, 200, map[string]any{
+		"ok": errText == "", "error": errText,
+		"macCamera": s.macCam.status(),
+	})
+}
+
+func (s *server) handleMacCameraFrame(w http.ResponseWriter, r *http.Request) {
+	frame, seq, at := s.macCam.frame()
+	if frame == nil {
+		writeJSON(w, 200, map[string]any{
+			"ok": false, "error": "no frame yet — arm or start preview",
+			"macCamera": s.macCam.status(),
+		})
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"ok":          true,
+		"frameBase64": base64.StdEncoding.EncodeToString(frame),
+		"frameSeq":    seq,
+		"frameAtMs":   at.UnixMilli(),
+		"macCamera":   s.macCam.status(),
+	})
+}
+
+func (s *server) handleMacCameraSnapshot(w http.ResponseWriter, r *http.Request) {
+	frame, _, _ := s.macCam.frame()
+	if frame == nil {
+		writeJSON(w, 200, map[string]any{
+			"ok": false, "error": "no frame yet — arm or start preview"})
+		return
+	}
+	name := "mac-snapshot-" + time.Now().Format("20060102-150405") + ".jpg"
+	path, err := saveSnapshotLocal(name, frame)
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"ok": true, "savedTo": path, "name": name,
+		"frameBase64": base64.StdEncoding.EncodeToString(frame),
+	})
+}

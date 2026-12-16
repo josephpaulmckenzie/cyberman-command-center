@@ -18,10 +18,18 @@ type Settings struct {
 	MacPort    int    `json:"macPort"` // 8765
 	MacToken   string `json:"macToken"`
 	UIPort     int    `json:"uiPort"` // local web UI port
+	// v1.3 security cameras: CybermanServer snapshot upload target +
+	// which AVFoundation video device is the Mac webcam.
+	ServerHost      string `json:"serverHost"` // iPhone CybermanServer
+	ServerPort      int    `json:"serverPort"` // 8000
+	MacCameraDevice int    `json:"macCameraDevice"`
 }
 
 func defaultSettings() Settings {
-	return Settings{PhonePort: 8770, MacHost: "127.0.0.1", MacPort: 8765, UIPort: 8771}
+	return Settings{
+		PhonePort: 8770, MacHost: "127.0.0.1", MacPort: 8765, UIPort: 8771,
+		ServerHost: "192.168.254.82", ServerPort: 8000, MacCameraDevice: 0,
+	}
 }
 
 type settingsStore struct {
@@ -61,6 +69,15 @@ func (s Settings) withDefaults() Settings {
 	if s.UIPort == 0 {
 		s.UIPort = d.UIPort
 	}
+	if s.ServerHost == "" {
+		s.ServerHost = d.ServerHost
+	}
+	if s.ServerPort == 0 {
+		s.ServerPort = d.ServerPort
+	}
+	if s.MacCameraDevice < 0 {
+		s.MacCameraDevice = 0
+	}
 	return s
 }
 
@@ -93,6 +110,15 @@ func (st *settingsStore) update(in Settings) error {
 	if in.MacToken != "" {
 		st.s.MacToken = in.MacToken
 	}
+	if strings.TrimSpace(in.ServerHost) != "" {
+		st.s.ServerHost = strings.TrimSpace(in.ServerHost)
+	}
+	if in.ServerPort != 0 {
+		st.s.ServerPort = in.ServerPort
+	}
+	if in.MacCameraDevice >= 0 {
+		st.s.MacCameraDevice = in.MacCameraDevice
+	}
 	st.s = st.s.withDefaults()
 	if err := os.MkdirAll(filepath.Dir(st.path), 0o700); err != nil {
 		return err
@@ -109,6 +135,8 @@ func (s Settings) publicView() map[string]any {
 	return map[string]any{
 		"phoneHost": s.PhoneHost, "phonePort": s.PhonePort, "phoneTokenSet": s.PhoneToken != "",
 		"macHost": s.MacHost, "macPort": s.MacPort, "macTokenSet": s.MacToken != "",
-		"uiPort": s.UIPort,
+		"uiPort":     s.UIPort,
+		"serverHost": s.ServerHost, "serverPort": s.ServerPort,
+		"macCameraDevice": s.MacCameraDevice,
 	}
 }
