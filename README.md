@@ -2,8 +2,10 @@
 
 Mac control panel for Joseph's Cyberman setup: phone, watch bridge,
 lights, texts, music, clipboard history, Spark, and security
-cameras (phone + Mac webcam). Dark charcoal/silver/
-teal, matching CybermanWatch v1.5+.
+cameras (phone + Mac webcam). Dark navy/teal dashboard
+(v1.4 layout: sidebar nav, status strip, card grid, live
+activity log, real Mac CPU/RAM/disk gauges), matching
+CybermanWatch v1.5+.
 
 See `DESIGN.md` for architecture + the CybermanWatch phone-API spec
 this app is built against.
@@ -80,11 +82,37 @@ MediaSession (`/api/music/nowplaying`, CybermanWatch v2.0.0);
 apps that don't publish metadata show honestly as unknown.
 Wrist: `replay` restarts the song, `volume 50` sets level.
 
+**Album art fallback chain:** when the playing app gives
+title+artist but no art, Command Center tries, in order:
+(1) Pandora/MediaSession art, (2) free iTunes Search API
+(artwork upscaled to 600x600), (3) MusicBrainz recording search
++ Cover Art Archive front cover, (4) Deezer public search album
+cover. Best artist/title/album/duration match wins at each step;
+wrong artist/title never shows. Hits and misses are cached per
+track (misses retry after 10 minutes), lookups are spaced out,
+only title/artist/album leave the Mac, and if every source
+misses the honest Cyberman placeholder stays.
+
 **Lyrics** come from the free LRCLIB API (no key): synced lyrics
 highlight the current line as the song plays, plain lyrics are the
 fallback, and "no lyrics found" is stated honestly. Only
 title/artist/album/duration leave the Mac, and results are cached
 per track.
+
+## Dashboard (v1.4)
+
+Sidebar nav scrolls to each card; the top bar shows an aggregate
+SYSTEM ONLINE / PARTIALLY ONLINE / OFFLINE pill and a live clock.
+The status strip shows Phone (+battery), Watch (honest: bridge
+running/stopped/unknown — the watch itself can't be polled),
+Lights (+brightness), and Mac Agent. **Live Activity** logs real
+events from this session only (actions + connection changes, with
+times; nothing is invented). **System Status** gauges are real
+Mac numbers (`top` CPU, `vm_stat` RAM, `df` disk, `kern.boottime`
+uptime, LAN IP, Wi-Fi SSID) or "—" when unavailable. Shuffle /
+repeat and Mac-agent **Start** are disabled with tooltips: no real
+action backs them (Replay restarts the song; the agent runs as a
+LaunchAgent Command Center can't launch).
 
 ## Build from source
 ```bash

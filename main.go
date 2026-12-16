@@ -25,6 +25,7 @@ type server struct {
 	clips    *clipStore
 	macCam   *macCamera
 	lyrics   *lyricsClient
+	artwork  *artworkClient
 }
 
 func (s *server) phoneClient() *apiClient {
@@ -58,7 +59,7 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if st.MacToken != "" {
 		mac = fetchSection(s.macClient(), "/api/status")
 	}
-	writeJSON(w, 200, map[string]any{"phone": phone, "mac": mac, "lights": lights, "settings": st.publicView(), "macCamera": s.macCam.status()})
+	writeJSON(w, 200, map[string]any{"phone": phone, "mac": mac, "lights": lights, "settings": st.publicView(), "macCamera": s.macCam.status(), "system": collectSystemStatus()})
 }
 
 // Allowlisted phone-API proxy: Command Center can drive every spec'd
@@ -170,7 +171,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	s := &server{settings: settings, clips: loadClips(filepath.Join(dir, "clips.json")), macCam: newMacCamera(), lyrics: newLyricsClient()}
+	s := &server{settings: settings, clips: loadClips(filepath.Join(dir, "clips.json")), macCam: newMacCamera(), lyrics: newLyricsClient(), artwork: newArtworkClient()}
 	s.macCam.notify = s.notifyPhone
 	s.macCam.saveSnapshot = saveSnapshotLocal
 	s.macCam.upload = s.uploadToServer
@@ -191,6 +192,7 @@ func main() {
 	mux.HandleFunc("/api/ui/maccamera/frame", s.handleMacCameraFrame)
 	mux.HandleFunc("/api/ui/maccamera/snapshot", s.handleMacCameraSnapshot)
 	mux.HandleFunc("/api/ui/lyrics", s.handleLyrics)
+	mux.HandleFunc("/api/ui/artwork", s.handleArtwork)
 
 	port := settings.get().UIPort
 	addr := fmt.Sprintf("127.0.0.1:%d", port) // localhost only, never LAN

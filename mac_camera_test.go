@@ -300,7 +300,7 @@ func TestMusicPlayerUI(t *testing.T) {
 		`id="npArt"`, `id="npBar"`, `id="npVol"`,
 		"setVolume", "/api/music/nowplaying",
 		"Play artist", "LYRICS", "/api/ui/lyrics",
-		"pillPhone", "pillCamera", "Camera ARMED",
+		"stripPhone", "stripWatch", "sysPill", "SYSTEM ONLINE",
 		"<details>", // raw JSON collapsible, not dumped
 	} {
 		if !strings.Contains(uiHTML, want) {
