@@ -1,6 +1,8 @@
 package main
 
-// Command Center web UI v1.8.2: strict 3-column equal grid matching
+import "strings"
+
+// Command Center web UI (version from ccVersion via renderUI): strict 3-column equal grid matching
 // Joseph's mockup — rows [Phone|Phone Security Camera|Mac Camera]
 // [Music|Lights|Texts] [Clipboard|Spark|Mac Agent]
 // [Settings|Live Activity|System Status], slim sidebar with scenic
@@ -24,6 +26,7 @@ svg.ic.fill{fill:currentColor;stroke:none}
 .logo{width:44px;height:44px;flex:0 0 auto;filter:drop-shadow(0 0 10px rgba(44,232,213,.55))}
 .brand h1{margin:0;font-size:22px;line-height:1.02;letter-spacing:1.5px;font-weight:800}
 .brand h1 .l1{color:#f2f7fb}.brand h1 .l2{color:var(--teal)}
+.verbadge{border:1px solid rgba(44,232,213,.55);color:var(--teal);border-radius:999px;padding:3px 10px;font-size:13px;font-weight:700;white-space:nowrap;background:rgba(44,232,213,.08)}
 .tagline{color:var(--muted);border-left:1px solid var(--edge2);padding-left:18px;font-size:14.5px;white-space:nowrap}
 .topright{margin-left:auto;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
 .syspill{display:inline-flex;align-items:center;gap:8px;border:1px solid rgba(61,220,132,.65);color:#b9f4d2;border-radius:999px;padding:7px 16px;font-size:13px;font-weight:700;letter-spacing:1.2px;background:rgba(61,220,132,.08)}
@@ -214,7 +217,8 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
 .gauge .lab{font-size:11px;color:var(--muted);letter-spacing:1px}
 .gauge .num{font-size:16px;font-weight:700;line-height:1.1}
 .gauge .sub{font-size:12px;color:var(--muted);margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-@media(max-width:1280px){.tagline{display:none}}
+@media(max-width:1280px){.verbadge{border:1px solid rgba(44,232,213,.55);color:var(--teal);border-radius:999px;padding:3px 10px;font-size:13px;font-weight:700;white-space:nowrap;background:rgba(44,232,213,.08)}
+.tagline{display:none}}
 @media(max-width:1020px){.strip{grid-template-columns:repeat(3,minmax(0,1fr))}.strip .scard{padding:9px 12px}}
 @media(max-width:820px){.sidebar{display:none}main{padding:12px}}
 @media(max-width:560px){.strip{grid-template-columns:minmax(0,1fr)}}
@@ -257,13 +261,14 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
  <div class="brand">
   <img class="logo" src="/icon.jpg" alt="Cyberman" style="border-radius:12px;object-fit:cover">
   <h1><span class="l1">CYBERMAN</span><br><span class="l2">COMMAND CENTER</span></h1>
+  <span class="verbadge" id="ccVerHeader" title="Command Center version">v__CC_VERSION__</span>
  </div>
  <div class="tagline">Phone · Watch · Lights · Cameras · Mac — One Place</div>
  <div class="topright">
   <span class="syspill off" id="sysPill"><span class="dot"></span><span id="sysPillTxt">CHECKING…</span></span>
   <span class="clock" id="clock"></span>
   <button class="iconbtn" title="Settings" onclick="goCard('card-settings')"><svg class="ic"><use href="#i-gear"/></svg></button>
-  <button class="iconbtn" title="About: Command Center v1.8.2 — localhost only, never port-forward" onclick="alert('Cyberman Command Center v1.8.2\nUI localhost only (127.0.0.1:8771); Mac-camera LAN endpoint on 8772 needs your Mac token. Never port-forward any of it, the phone API (8770), or CybermanServer (8000).')"><svg class="ic"><use href="#i-info"/></svg></button>
+  <button class="iconbtn" title="About: Command Center v__CC_VERSION__ — localhost only, never port-forward" onclick="alert('Cyberman Command Center v__CC_VERSION__\nUI localhost only (127.0.0.1:8771); Mac-camera LAN endpoint on 8772 needs your Mac token. Never port-forward any of it, the phone API (8770), or CybermanServer (8000).')"><svg class="ic"><use href="#i-info"/></svg></button>
  </div>
 </header>
 <div class="layout">
@@ -287,7 +292,7 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
  </div>
  <div style="text-align:center;padding:10px 0 2px"><img src="/icon.jpg" alt="Cyberman" style="width:84px;height:84px;border-radius:18px;object-fit:cover;filter:drop-shadow(0 0 12px rgba(44,232,213,.5))"></div>
  <div class="services">
-  <div class="ver">Command Center <span id="ccVer">v1.8.2</span></div>
+  <div class="ver">Command Center <span id="ccVer">v__CC_VERSION__</span></div>
   <div class="svc"><span class="dot" id="svcDotAll"></span>Connected Services</div>
   <div class="svc">Phone<span class="st" id="svcPhone">—</span></div>
   <div class="svc">Lights<span class="st" id="svcLights">—</span></div>
@@ -602,13 +607,13 @@ async function refresh(){
  gauge('gDisk','gDiskNum',sys.diskPercent);
  if(sys.wifi){$('gWifi').style.strokeDashoffset=0;$('gWifiNum').textContent='On';$('gWifiSsid').textContent=sys.wifi;$('gWifiSsid').title=sys.wifi}
  else{$('gWifi').style.strokeDashoffset=220;$('gWifiNum').textContent='—';$('gWifiSsid').textContent='—';$('gWifiSsid').title=''}
- if(sys.version)$('ccVer').textContent='v'+sys.version;
+ if(sys.version){$('ccVer').textContent='v'+sys.version;$('ccVerHeader').textContent='v'+sys.version}
  $('systemKv').innerHTML=kv([
   ['IP (Phone)',s.settings&&s.settings.phoneHost?esc(s.settings.phoneHost):'—'],
   ['IP (Mac)',sys.macIp?esc(sys.macIp):'—'],
   ['Mac uptime',fmtUptime(sys.uptimeSeconds)],
   ['CybermanWatch',phoneD&&phoneD.version?('v'+phoneD.version):'—'],
-  ['Command Center','v'+(sys.version||'1.8.2')],
+  ['Command Center','v'+(sys.version||'__CC_VERSION__')],
   ['CybermanMac',s.mac.connected?('connected'+(s.mac.data&&s.mac.data.version?' v'+s.mac.data.version:'')):'<span class="warn">Not Connected</span>']]);
  /* settings prefill (never tokens) */
  if(s.settings){
@@ -790,3 +795,9 @@ function highlightLyric(p){
 refresh();setInterval(refresh,15000);
 pollNowPlaying();setInterval(pollNowPlaying,5000);setInterval(renderProgress,1000);
 </script></body></html>`
+
+// renderUI stamps the single ccVersion constant into every version
+// spot in the page (header badge, sidebar, About, JS fallback).
+func renderUI() string {
+	return strings.ReplaceAll(uiHTML, "__CC_VERSION__", ccVersion)
+}

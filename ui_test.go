@@ -31,7 +31,7 @@ func TestDashboardLayoutV160(t *testing.T) {
 		`href="#card-lights"`, `href="#card-music"`, `href="#card-texts"`,
 		`href="#card-clipboard"`, `href="#card-spark"`, `href="#card-mac"`,
 		`href="#card-settings"`,
-		`Connected Services`, `src="/icon.jpg"`, `href="/favicon.png"`, `Command Center <span id="ccVer">v1.8.2</span>`,
+		`Connected Services`, `src="/icon.jpg"`, `href="/favicon.png"`, `Command Center <span id="ccVer">v__CC_VERSION__</span>`, `id="ccVerHeader"`, `v__CC_VERSION__</span>`,
 		`CYBERMAN`, `COMMAND CENTER`,
 		`Phone · Watch · Lights · Cameras · Mac — One Place`,
 		`id="sysPill"`, `SYSTEM ONLINE`, `id="clock"`,
@@ -106,5 +106,28 @@ func TestAllControlsWiredV160(t *testing.T) {
 		if !strings.Contains(uiHTML, want) {
 			t.Fatalf("uiHTML missing control %q", want)
 		}
+	}
+}
+
+func TestRenderUIStampsSingleVersionEverywhere(t *testing.T) {
+	html := renderUI()
+	if strings.Contains(html, "__CC_VERSION__") {
+		t.Fatal("renderUI left a version placeholder unstamped")
+	}
+	for _, want := range []string{
+		`id="ccVerHeader" title="Command Center version">v` + ccVersion + `</span>`,
+		`Command Center <span id="ccVer">v` + ccVersion + `</span>`,
+		`About: Command Center v` + ccVersion,
+		`sys.version||'` + ccVersion + `'`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("rendered UI missing %q", want)
+		}
+	}
+	if ccVersion != "1.8.3" {
+		t.Fatalf("ccVersion = %q, want 1.8.3", ccVersion)
+	}
+	if !strings.Contains(artworkUA, "CybermanCommandCenter/"+ccVersion) {
+		t.Fatalf("artworkUA %q does not derive from ccVersion", artworkUA)
 	}
 }

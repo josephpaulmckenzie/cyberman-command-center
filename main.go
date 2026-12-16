@@ -233,7 +233,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, uiHTML)
+		fmt.Fprint(w, renderUI())
 	})
 	mux.HandleFunc("/icon.jpg", handleIcon)
 	mux.HandleFunc("/favicon.png", handleFavicon)

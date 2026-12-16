@@ -24,7 +24,7 @@ import (
 	"unicode"
 )
 
-const artworkUA = "CybermanCommandCenter/1.8.2 (personal home dashboard)"
+var artworkUA = "CybermanCommandCenter/" + ccVersion + " (personal home dashboard)"
 
 type artworkResult struct {
 	Found   bool   `json:"found"`
