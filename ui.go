@@ -265,6 +265,10 @@ button.camdetailsbtn{margin:0;padding:5px 14px;border-radius:999px;font-size:13p
 .lightbox .lbinner{max-width:min(1100px,96vw);text-align:center}
 .lightbox img{max-width:96vw;max-height:78vh;border-radius:12px;border:1px solid var(--edge2);box-shadow:0 18px 60px rgba(0,0,0,.7)}
 .lightbox .lbcap{color:var(--silver);margin:12px 0 6px;font-size:14px;overflow-wrap:anywhere}
+.lbnav{display:flex;align-items:center;justify-content:center;gap:14px;margin:8px 0}
+.lbnav button{min-width:118px}
+.lbnav button:disabled{opacity:.35;cursor:default}
+.lbcount{color:var(--silver);font-size:14px;min-width:64px}
 </style></head><body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
 <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M9.5 20v-5h5v5"/></symbol>
@@ -528,6 +532,7 @@ button.camdetailsbtn{margin:0;padding:5px 14px;border-radius:999px;font-size:13p
 <div class="lightbox" id="alertLightbox" onclick="if(event.target===this)closeCameraAlert()"><div class="lbinner">
   <img id="alertLightboxImg" alt="Camera alert snapshot">
   <div class="lbcap" id="alertLightboxCap"></div>
+  <div class="lbnav"><button id="alertLbPrev" onclick="cameraAlertNav(-1)">← Previous</button><span class="lbcount" id="alertLbCount"></span><button id="alertLbNext" onclick="cameraAlertNav(1)">Next →</button></div>
   <a class="save" id="alertLightboxDownload" href="#">Download</a>
   <button onclick="closeCameraAlert()">Close</button>
  </div></div>
@@ -808,16 +813,42 @@ function renderAlertHistory(){
  $('alertPrev').disabled=alertHistoryPage<=0;$('alertNext').disabled=alertHistoryPage>=pages-1;
 }
 function alertHistoryPageGo(d){alertHistoryPage+=d;if(alertHistoryPage<0)alertHistoryPage=0;renderAlertHistory()}
+/* Enlarged alert navigation: Previous = newer, Next = older,
+   through that camera's full loaded alert list (newest first,
+   server-capped) whether opened from the Recent strip or from
+   View all history. No wrap-around: buttons disable at the ends. */
+let alertLbList=[],alertLbIndex=0;
 function openCameraAlert(i){
  const a=cameraAlerts[i];if(!a)return;
- const when=a.timeUnixMs?new Date(a.timeUnixMs).toLocaleString():'';
- $('alertLightboxImg').src=alertSrc(a);
- $('alertLightboxCap').textContent=a.name+' · '+alertSrcLabel(a)+(when?' · '+when:'')+' · '+fmtBytes(a.size);
- const dl=$('alertLightboxDownload');dl.href=alertSrc(a)+'&download=1';dl.setAttribute('download',a.name);
+ const kind=alertKind(a);
+ alertLbList=(kind==='mac'||kind==='phone')?alertsFor(kind):[a];
+ alertLbIndex=Math.max(0,alertLbList.indexOf(a));
+ renderCameraAlert();
  $('alertLightbox').classList.add('open');
 }
+function renderCameraAlert(){
+ const a=alertLbList[alertLbIndex];if(!a)return;
+ const when=a.timeUnixMs?new Date(a.timeUnixMs).toLocaleString():'';
+ $('alertLightboxImg').src=alertSrc(a);
+ $('alertLightboxCap').textContent=alertSrcLabel(a)+(when?' · '+when:'')+' · '+a.name+' · '+fmtBytes(a.size);
+ const dl=$('alertLightboxDownload');dl.href=alertSrc(a)+'&download=1';dl.setAttribute('download',a.name);
+ $('alertLbCount').textContent=(alertLbIndex+1)+' of '+alertLbList.length;
+ $('alertLbPrev').disabled=alertLbIndex<=0;
+ $('alertLbNext').disabled=alertLbIndex>=alertLbList.length-1;
+}
+function cameraAlertNav(d){
+ const n=alertLbIndex+d;
+ if(n<0||n>=alertLbList.length)return;
+ alertLbIndex=n;renderCameraAlert();
+}
 function closeCameraAlert(){$('alertLightbox').classList.remove('open');$('alertLightboxImg').src=''}
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){if($('alertLightbox').classList.contains('open'))closeCameraAlert();else closeAlertHistory()}});
+document.addEventListener('keydown',e=>{
+ if($('alertLightbox').classList.contains('open')){
+  if(e.key==='Escape')closeCameraAlert();
+  else if(e.key==='ArrowLeft')cameraAlertNav(-1);
+  else if(e.key==='ArrowRight')cameraAlertNav(1);
+ }else if(e.key==='Escape')closeAlertHistory();
+});
 loadCameraAlerts();setInterval(loadCameraAlerts,60000);
 /* cameras */
 /* Camera status: one human line only (e.g. "Off • Alerts 2 •

@@ -124,8 +124,8 @@ func TestRenderUIStampsSingleVersionEverywhere(t *testing.T) {
 			t.Fatalf("rendered UI missing %q", want)
 		}
 	}
-	if ccVersion != "1.8.5" {
-		t.Fatalf("ccVersion = %q, want 1.8.5", ccVersion)
+	if ccVersion != "1.8.6" {
+		t.Fatalf("ccVersion = %q, want 1.8.6", ccVersion)
 	}
 	if !strings.Contains(artworkUA, "CybermanCommandCenter/"+ccVersion) {
 		t.Fatalf("artworkUA %q does not derive from ccVersion", artworkUA)
@@ -183,8 +183,8 @@ func TestCameraCardsNoExplanatoryTextLiveViewNaming(t *testing.T) {
 	if strings.Contains(cameras, `class="note"`) {
 		t.Fatal("camera cards still contain an explanatory .note paragraph")
 	}
-	if ccVersion != "1.8.5" {
-		t.Fatalf("ccVersion = %q, want 1.8.5", ccVersion)
+	if ccVersion != "1.8.6" {
+		t.Fatalf("ccVersion = %q, want 1.8.6", ccVersion)
 	}
 }
 
@@ -261,8 +261,8 @@ func TestCameraStatusOneLinerDetailsRealButtons(t *testing.T) {
 		idx(`onclick="macPreview(true)"`) < idx(`id="macRecentAlerts"`)) {
 		t.Fatal("Mac Live view button / Recent alerts strip placement wrong")
 	}
-	if ccVersion != "1.8.5" {
-		t.Fatalf("ccVersion = %q, want 1.8.5", ccVersion)
+	if ccVersion != "1.8.6" {
+		t.Fatalf("ccVersion = %q, want 1.8.6", ccVersion)
 	}
 }
 
@@ -288,7 +288,33 @@ func TestTextsReplyPerMessage(t *testing.T) {
 	if strings.Contains(uiHTML, "addActivity('text','Text sent to '") {
 		t.Fatal("activity log must not record recipient")
 	}
-	if ccVersion != "1.8.5" {
-		t.Fatalf("ccVersion = %q, want 1.8.5", ccVersion)
+	if ccVersion != "1.8.6" {
+		t.Fatalf("ccVersion = %q, want 1.8.6", ccVersion)
+	}
+}
+
+// v1.8.6: enlarged alert lightbox Previous/Next navigation with
+// counter, disabled ends (no wrap), keyboard arrows, and
+// Download/caption following the current image.
+func TestAlertLightboxPrevNext(t *testing.T) {
+	for _, want := range []string{
+		`id="alertLbPrev" onclick="cameraAlertNav(-1)">← Previous</button>`,
+		`id="alertLbNext" onclick="cameraAlertNav(1)">Next →</button>`,
+		`id="alertLbCount"`,
+		`alertLbList=(kind==='mac'||kind==='phone')?alertsFor(kind):[a]`,
+		`$('alertLbCount').textContent=(alertLbIndex+1)+' of '+alertLbList.length`,
+		`$('alertLbPrev').disabled=alertLbIndex<=0`,
+		`$('alertLbNext').disabled=alertLbIndex>=alertLbList.length-1`,
+		`if(n<0||n>=alertLbList.length)return`,
+		`e.key==='ArrowLeft')cameraAlertNav(-1)`,
+		`e.key==='ArrowRight')cameraAlertNav(1)`,
+		`dl.href=alertSrc(a)+'&download=1';dl.setAttribute('download',a.name)`,
+	} {
+		if !strings.Contains(uiHTML, want) {
+			t.Fatalf("uiHTML missing %q", want)
+		}
+	}
+	if ccVersion != "1.8.6" {
+		t.Fatalf("ccVersion = %q, want 1.8.6", ccVersion)
 	}
 }
