@@ -27,7 +27,9 @@ type server struct {
 	macCam    *macCamera
 	lyrics    *lyricsClient
 	artwork   *artworkClient
-	alertsDir string // snapshots dir override (tests); "" = ~/.cyberman-command-center/snapshots
+	alertsDir string    // snapshots dir override (tests); "" = ~/.cyberman-command-center/snapshots
+	videoRun  osaRunner // osascript runner override (tests); nil = real osascript
+	videoGOOS string    // GOOS override (tests); "" = runtime.GOOS
 }
 
 func (s *server) phoneClient() *apiClient {
@@ -120,11 +122,12 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 // Allowlisted phone-API proxy: Command Center can drive every spec'd
 // endpoint, without becoming an open LAN proxy. The /api/camera
 // prefix covers arm/disarm/live/sensitivity and, since v1.8.8,
-// POST /api/camera/capture-mode.
+// POST /api/camera/capture-mode. The /api/video prefix (v1.8.9)
+// covers POST /api/video and /api/video/nowplaying on the phone.
 var phoneAllowPrefixes = []string{
 	"/api/status", "/api/battery", "/api/ring", "/api/photo",
 	"/api/lights", "/api/music", "/api/texts", "/api/clipboard",
-	"/api/clips", "/api/spark", "/api/camera",
+	"/api/clips", "/api/spark", "/api/camera", "/api/video",
 }
 
 func phonePathAllowed(p string) bool {
@@ -262,6 +265,8 @@ func main() {
 	mux.HandleFunc("/api/camera/alert/local", s.handleCameraAlertLocal)
 	mux.HandleFunc("/api/camera/alert/server", s.handleCameraAlertServer)
 	mux.HandleFunc("/api/camera/alert/phone", s.handleCameraAlertPhone)
+	mux.HandleFunc("/api/ui/video/mac", s.handleMacVideo)
+	mux.HandleFunc("/api/ui/video/mac/status", s.handleMacVideoStatus)
 	mux.HandleFunc("/api/ui/lyrics", s.handleLyrics)
 	mux.HandleFunc("/api/ui/artwork", s.handleArtwork)
 

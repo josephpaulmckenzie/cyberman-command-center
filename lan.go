@@ -4,7 +4,8 @@ package main
 // dashboard. The web UI stays localhost-only (127.0.0.1:8771); this
 // separate listener on :8772 serves ONLY the Mac-camera routes
 // (status/arm/preview/frame/sensitivity/capture-mode +
-// camera-alerts list/image/video)
+// camera-alerts list/image/video) and, since v1.8.9, the Mac
+// website-video routes (/api/lan/video/mac[/status])
 // below — no UI, no settings, no shell, no proxy.
 //
 // Auth: Bearer token = the CybermanMac pairing token, which the
@@ -76,7 +77,8 @@ func (a *lanAuth) check(token, presented string) (ok bool, locked bool) {
 	return false, false
 }
 
-// lanMux builds the LAN-only mux: Mac camera status/arm, nothing else.
+// lanMux builds the LAN-only mux: Mac camera + Mac website-video
+// routes, nothing else.
 func (s *server) lanMux() http.Handler {
 	auth := &lanAuth{now: time.Now}
 	guard := func(next http.HandlerFunc) http.HandlerFunc {
@@ -121,6 +123,9 @@ func (s *server) lanMux() http.Handler {
 		guard(s.handleMacCameraSensitivity))
 	mux.HandleFunc("/api/lan/maccamera/capture-mode",
 		guard(s.handleMacCameraCaptureMode))
+	mux.HandleFunc("/api/lan/video/mac", guard(s.handleMacVideo))
+	mux.HandleFunc("/api/lan/video/mac/status",
+		guard(s.handleMacVideoStatus))
 	mux.HandleFunc("/api/lan/maccamera/arm",
 		guard(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost {

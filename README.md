@@ -82,6 +82,25 @@ mid-clip keeps the partial clip if at least ~2s was captured.
 If ffmpeg lacks libx264 the clip fails honestly in the card's
 Details (**Last video**) and the photo/watch alert still works.
 
+**Website video (v1.8.9):** the Music card has a **WEBSITE VIDEO**
+row: **Phone ▶/❚❚ Vol− Vol+** drives the phone's media session
+(`POST /api/video`, needs the matching CybermanWatch build) and
+**Mac ▶/❚❚ Vol− Vol+** controls a `<video>` in the Mac's frontmost
+browser (Safari/Chrome/Brave/Edge/Arc/Opera/Firefox) locally via
+osascript — the CybermanMac agent is not involved. Mac play/pause
+first tries exact JavaScript in the front tab, which needs the
+browser's **Allow JavaScript from Apple Events** setting on (Safari:
+Develop menu; Chrome: View > Developer). Without it, it falls back
+to sending the spacebar, which toggles most players but is not
+exact play vs pause; that path needs **Accessibility** permission
+for Command Center (System Settings > Privacy & Security >
+Accessibility). Space is only ever sent when a known browser is
+frontmost — if another app is in front you get told to bring
+Safari/Chrome forward and nothing is sent. Mac Vol−/Vol+ step the
+system output volume by 10. The Android dashboard reaches the same
+Mac controls over the LAN endpoint (`/api/lan/video/mac`, Mac-token
+auth).
+
 Mac camera requirements, honestly:
 - **ffmpeg** does the capturing (AVFoundation). Install with
   MacPorts: `sudo port install ffmpeg` (lands at

@@ -803,8 +803,8 @@ func TestLanVideoAlertsAndCaptureMode(t *testing.T) {
 // v1.8.8 UI: Capture segmented rows in both cards, video tiles
 // with badge/thumbnail, lightbox <video> with mixed Prev/Next.
 func TestCaptureModeUI(t *testing.T) {
-	if ccVersion != "1.8.8" {
-		t.Fatalf("ccVersion = %q, want 1.8.8", ccVersion)
+	if ccVersion != "1.8.9" {
+		t.Fatalf("ccVersion = %q, want 1.8.9", ccVersion)
 	}
 	for _, want := range []string{
 		`aria-label="Phone camera capture mode"`,

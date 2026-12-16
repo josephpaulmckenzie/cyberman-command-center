@@ -175,6 +175,14 @@ img.frame{max-width:100%;border-radius:13px;margin-top:10px;border:1px solid var
 .volrow .pct{width:44px;text-align:right;font-size:13.5px}
 .artistrow{display:flex;gap:8px;align-items:center}
 .artistrow input{flex:1}
+/* website video (v1.8.9) */
+.videorow{border-top:1px solid var(--edge);margin-top:10px;padding-top:9px;min-width:0}
+.videohead{display:flex;gap:8px;align-items:baseline;min-width:0}
+.videohead .vtitle{font-size:11.5px;letter-spacing:2.4px;color:var(--muted);flex:0 0 auto}
+#videoStatus{font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.videobtns{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:7px}
+.videobtns .vlabel{font-size:12.5px;color:var(--muted);flex:0 0 auto}
+.videobtns button{flex:1 1 52px;min-width:0;padding:7px 4px;margin:0;font-size:13px;white-space:nowrap}
 .musiccols{display:block}
 .musicmain{min-width:0}
 .lyrics{border-top:1px solid var(--edge);padding-top:8px;margin-top:9px;min-width:0}
@@ -440,6 +448,19 @@ button.segbtn.on{background:var(--teal);color:#04211c;border-color:var(--teal);f
    <input id="artist" placeholder="Play artist… e.g. Bob Dylan">
    <button onclick="playArtist()">Play artist</button>
   </div>
+  <div class="videorow" id="videoRow">
+   <div class="videohead"><span class="vtitle">WEBSITE VIDEO</span><span id="videoStatus" class="muted">Checking…</span></div>
+   <div class="videobtns">
+    <span class="vlabel">Phone</span>
+    <button type="button" title="Phone video play/pause" aria-label="Phone video play or pause" onclick="phoneVideo('toggle')">▶/❚❚</button>
+    <button type="button" title="Phone video volume down" onclick="phoneVideo('volumeDown')">Vol−</button>
+    <button type="button" title="Phone video volume up" onclick="phoneVideo('volumeUp')">Vol+</button>
+    <span class="vlabel">Mac</span>
+    <button type="button" title="Mac browser video play/pause" aria-label="Mac video play or pause" onclick="macVideo('toggle')">▶/❚❚</button>
+    <button type="button" title="Mac volume down" onclick="macVideo('volumeDown')">Vol−</button>
+    <button type="button" title="Mac volume up" onclick="macVideo('volumeUp')">Vol+</button>
+   </div>
+  </div>
   </div>
   <div class="lyrics"><h3>LYRICS</h3><div class="lyricbox" id="lyricBox"><span class="muted">Lyrics appear here when a song plays (via LRCLIB; only title/artist/album/duration are sent).</span></div></div>
   </div>
@@ -701,6 +722,7 @@ async function refresh(){
   $('phoneToken').placeholder=s.settings.phoneTokenSet?'Phone API token (saved — blank keeps it)':'Phone API token (from CybermanWatch Command Center card)';
   $('macToken').placeholder=s.settings.macTokenSet?'CybermanMac agent token (saved — blank keeps it)':'CybermanMac agent token';
  }
+ pollMacVideo();
  const c=await j('/api/ui/clips');
  $('clips').innerHTML=c.clips.map((e,i)=>'<div class="clip">'+(i+1)+'. ['+esc(e.source)+'] '+esc(e.text.slice(0,120))+'</div>').join('')||'<div class="muted">No clips yet.</div>';
 }
@@ -1048,7 +1070,7 @@ async function pollNowPlaying(){
  if(np.volumePercent!=null&&document.activeElement!==$('npVol')){$('npVol').value=np.volumePercent;$('npVolPct').textContent=np.volumePercent+'%'}
  const key=(np.title||'')+'|'+(np.artist||'');
  if(key!==npTrackKey){const had=npTrackKey!=='';npTrackKey=key;if(had&&np.title)addActivity('music','Now playing: '+(np.artist?np.artist+' — ':'')+np.title);fetchLyrics();if(!np.artBase64)fetchArtwork(key)}
- renderProgress();
+ renderProgress();renderVideoStatus();
 }
 function renderProgress(){
  const p=npPosition();
@@ -1085,6 +1107,40 @@ function highlightLyric(p){
  lyricLines.forEach((l,i)=>{const el=$('lyr'+i);if(el)el.className='line'+(i===cur?' cur':'')});
  const el=$('lyr'+cur);
  if(el)el.scrollIntoView({block:'center',behavior:'smooth'});
+}
+/* website video (v1.8.9): phone via /api/video proxy, Mac local */
+let macVideoState=null,videoMsg='',videoMsgTimer=null;
+function phoneVideoLabel(){
+ if(!np)return '';
+ const v=np.video||{};
+ const app=np.videoApp||v.app||(np.isVideo?np.app:'');
+ const title=np.videoTitle||v.title||(np.isVideo?np.title:'');
+ if(!app&&!title)return '';
+ return 'Phone: '+[app,title].filter(Boolean).join(' — ');
+}
+function renderVideoStatus(){
+ const el=$('videoStatus');if(!el)return;
+ if(videoMsg){el.textContent=videoMsg;el.title=videoMsg;return}
+ const parts=[];
+ const pv=phoneVideoLabel();if(pv)parts.push(pv);
+ if(macVideoState&&macVideoState.ok)parts.push('Mac: '+(macVideoState.frontmostApp||'—')+(macVideoState.volume!=null&&macVideoState.volume>=0?' · vol '+macVideoState.volume+'%':''));
+ else if(macVideoState&&macVideoState.error)parts.push('Mac: '+macVideoState.error);
+ el.textContent=parts.length?parts.join('  ·  '):'—';
+ el.title=el.textContent;
+}
+function showVideoMsg(m){videoMsg=m;renderVideoStatus();if(videoMsgTimer)clearTimeout(videoMsgTimer);videoMsgTimer=setTimeout(()=>{videoMsg='';renderVideoStatus()},6000)}
+async function pollMacVideo(){try{macVideoState=await j('/api/ui/video/mac/status')}catch(e){macVideoState=null}renderVideoStatus()}
+async function phoneVideo(a){
+ const r=await j('/api/ui/phone/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:'/api/video',body:{action:a}})});
+ log(r);addActivity('music','Phone video: '+a+(r.ok?'':' (failed)'));
+ showVideoMsg(r.ok?(r.message||('Phone video: '+a)):('Phone video: '+(r.error||'failed')));
+ setTimeout(pollNowPlaying,700);
+}
+async function macVideo(a){
+ const r=await j('/api/ui/video/mac',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:a})});
+ log(r);addActivity('music','Mac video: '+a+(r.ok?'':' (failed)'));
+ showVideoMsg(r.ok?(r.message||('Mac video: '+a)):('Mac video: '+(r.error||'failed')));
+ pollMacVideo();
 }
 refresh();setInterval(refresh,15000);
 pollNowPlaying();setInterval(pollNowPlaying,5000);setInterval(renderProgress,1000);
