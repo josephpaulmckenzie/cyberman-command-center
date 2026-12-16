@@ -1,0 +1,94 @@
+package main
+
+// v1.8.1 LAN Mac-camera endpoint for the CybermanWatch Android
+// dashboard. The web UI stays localhost-only (127.0.0.1:8771); this
+// separate listener on :8772 serves ONLY the two Mac-camera routes
+// below — no UI, no settings, no shell, no proxy.
+//
+// Auth: Bearer token = the CybermanMac pairing token, which the
+// phone already holds (encrypted) and Command Center already stores
+// in its settings. Compared in constant time. 10 failed attempts in
+// a minute locks the endpoint for 5 minutes. Never port-forward.
+
+import (
+	"crypto/subtle"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+const lanCameraPort = 8772
+
+type lanAuth struct {
+	mu          sync.Mutex
+	failures    []time.Time
+	lockedUntil time.Time
+	now         func() time.Time
+}
+
+func (a *lanAuth) check(token, presented string) (ok bool, locked bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := a.now()
+	if now.Before(a.lockedUntil) {
+		return false, true
+	}
+	if token != "" && presented != "" &&
+		subtle.ConstantTimeCompare([]byte(token), []byte(presented)) == 1 {
+		a.failures = nil
+		return true, false
+	}
+	cutoff := now.Add(-time.Minute)
+	kept := a.failures[:0]
+	for _, t := range a.failures {
+		if t.After(cutoff) {
+			kept = append(kept, t)
+		}
+	}
+	a.failures = append(kept, now)
+	if len(a.failures) >= 10 {
+		a.lockedUntil = now.Add(5 * time.Minute)
+		a.failures = nil
+		return false, true
+	}
+	return false, false
+}
+
+// lanMux builds the LAN-only mux: Mac camera status/arm, nothing else.
+func (s *server) lanMux() http.Handler {
+	auth := &lanAuth{now: time.Now}
+	guard := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			presented := strings.TrimSpace(
+				strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+			ok, locked := auth.check(s.settings.get().MacToken, presented)
+			if locked {
+				writeJSON(w, 429, map[string]any{
+					"ok": false,
+					"error": "too many failed attempts — locked " +
+						"for 5 minutes"})
+				return
+			}
+			if !ok {
+				writeJSON(w, 401, map[string]any{
+					"ok": false, "error": "unauthorized"})
+				return
+			}
+			next(w, r)
+		}
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/lan/maccamera/status",
+		guard(s.handleMacCameraStatus))
+	mux.HandleFunc("/api/lan/maccamera/arm",
+		guard(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				writeJSON(w, 405, map[string]any{
+					"ok": false, "error": "POST only"})
+				return
+			}
+			s.handleMacCameraArm(w, r)
+		}))
+	return mux
+}

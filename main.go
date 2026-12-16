@@ -254,6 +254,17 @@ func main() {
 	mux.HandleFunc("/api/ui/lyrics", s.handleLyrics)
 	mux.HandleFunc("/api/ui/artwork", s.handleArtwork)
 
+	// v1.8.1: LAN Mac-camera endpoint for the Android dashboard
+	// (camera routes only, Mac-token auth — see lan.go).
+	go func() {
+		lanAddr := fmt.Sprintf("0.0.0.0:%d", lanCameraPort)
+		fmt.Println("Cyberman LAN camera endpoint:", lanAddr,
+			"(Mac-token auth, never port-forward)")
+		if err := http.ListenAndServe(lanAddr, s.lanMux()); err != nil {
+			fmt.Println("LAN camera endpoint unavailable:", err)
+		}
+	}()
+
 	port := settings.get().UIPort
 	addr := fmt.Sprintf("127.0.0.1:%d", port) // localhost only, never LAN
 	url := "http://" + addr + "/"
