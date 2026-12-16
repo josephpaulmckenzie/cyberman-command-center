@@ -280,8 +280,7 @@ func TestSecurityCameraUI(t *testing.T) {
 		"PHONE SECURITY CAMERA", "MAC CAMERA",
 		"Arm rear", "Arm front", "Disarm",
 		"Arm Mac camera", "Save snapshot (.jpg)",
-		"sudo port install ffmpeg",
-		"Privacy &amp; Security",
+		"Live view off — press Live view", "Live view", "Stop live",
 		"/api/camera/arm", "/api/camera/frame",
 		"/api/ui/maccamera/arm", "/api/ui/maccamera/frame",
 	} {

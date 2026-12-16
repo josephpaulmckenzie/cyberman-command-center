@@ -91,7 +91,7 @@ func TestAllControlsWiredV160(t *testing.T) {
 	for _, want := range []string{
 		`act('/api/ring')`, `act('/api/battery')`,
 		`phoneCamArm(false)`, `phoneCamArm(true)`, `phoneCamDisarm()`,
-		`phoneLiveStart(false)`, `phoneLiveStart(true)`, `phoneLiveStop()`, `Live rear`, `Live front`, `motion paused`,
+		`phoneLiveStart(false)`, `phoneLiveStart(true)`, `phoneLiveStop()`, `Live rear`, `Live front`, `Motion paused`,
 		`macCamArm(true)`, `macCamArm(false)`,
 		`macPreview(true)`, `macPreview(false)`, `macSnapshot()`,
 		`music('replay')`, `music('playpause')`, `music('next')`,
@@ -124,10 +124,144 @@ func TestRenderUIStampsSingleVersionEverywhere(t *testing.T) {
 			t.Fatalf("rendered UI missing %q", want)
 		}
 	}
-	if ccVersion != "1.8.3" {
-		t.Fatalf("ccVersion = %q, want 1.8.3", ccVersion)
+	if ccVersion != "1.8.4" {
+		t.Fatalf("ccVersion = %q, want 1.8.4", ccVersion)
 	}
 	if !strings.Contains(artworkUA, "CybermanCommandCenter/"+ccVersion) {
 		t.Fatalf("artworkUA %q does not derive from ccVersion", artworkUA)
+	}
+}
+
+// v1.8.4 adjustment: no explanatory paragraph in either camera
+// card, and the Mac card uses the same Live view / Stop live
+// naming as the phone card. Recent-alerts strips stay.
+func TestCameraCardsNoExplanatoryTextLiveViewNaming(t *testing.T) {
+	for _, want := range []string{
+		`Live view off — press Live view`,
+		`macPreview(true)"><svg class="ic fill"><use href="#i-play"/></svg>Live view</button>`,
+		`macPreview(false)"><svg class="ic fill"><use href="#i-stop"/></svg>Stop live</button>`,
+		`Mac camera live view started`,
+		`img.alt='Mac camera live view'`,
+		`parts.push('Live view')`,
+		// integrated Recent alerts strips / View all kept
+		`id="phoneRecentAlerts"`, `id="macRecentAlerts"`,
+		`Recent alerts`, `>View all</button>`,
+		`id="alertLightbox"`,
+	} {
+		if !strings.Contains(uiHTML, want) {
+			t.Fatalf("uiHTML missing %q", want)
+		}
+	}
+	for _, banned := range []string{
+		// old Mac naming
+		`Preview off — press Preview`,
+		`>Preview</button>`, `Stop preview`,
+		`Mac camera preview started`, `Mac camera preview'`,
+		// explanatory paragraphs removed entirely from both cards
+		`Armed = motion buzzes your watch`,
+		`Keep the phone plugged in; Android shows the camera dot`,
+		`Live view is home-Wi-Fi only`,
+		`Mac webcam motion buzzes your watch`,
+		`Green camera light stays on while armed/previewing`,
+		`sudo port install ffmpeg`,
+		`First use may ask Camera permission`,
+	} {
+		if strings.Contains(uiHTML, banned) {
+			t.Fatalf("uiHTML still contains %q", banned)
+		}
+	}
+	// No .note paragraph between either camera card start and the
+	// next card (other cards keep their notes).
+	idx := func(needle string) int {
+		i := strings.Index(uiHTML, needle)
+		if i < 0 {
+			t.Fatalf("uiHTML missing %q", needle)
+		}
+		return i
+	}
+	cameras := uiHTML[idx(`id="card-cameras"`):idx(`id="card-music"`)]
+	if strings.Contains(cameras, `class="note"`) {
+		t.Fatal("camera cards still contain an explanatory .note paragraph")
+	}
+	if ccVersion != "1.8.4" {
+		t.Fatalf("ccVersion = %q, want 1.8.4", ccVersion)
+	}
+}
+
+// v1.8.4 adjustment: camera status is one human line; full
+// path/server/watch/error detail sits behind a real Details
+// button only. Recent alerts / View all / Live view are real
+// in-flow buttons, not labels or overlay text.
+func TestCameraStatusOneLinerDetailsRealButtons(t *testing.T) {
+	for _, want := range []string{
+		// one-liner builders + example shape
+		`function phoneCamSummary(c)`, `function macCamSummary(c)`,
+		`parts.push('Alerts '+(c.alertCount||0))`,
+		`parts.push('Last motion '+fmtClock(c.lastMotionAtMs))`,
+		`parts.push('Saved on Mac')`, `parts.push('Saved to server')`,
+		`return parts.join(' • ')`,
+		`.camstatus{flex:1;min-width:0;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}`,
+		// Details toggle: real button, hidden panel, state kept
+		// across the 15s refresh / live-frame re-renders
+		`<button type="button" class="camdetailsbtn" id="phonecamDetailsBtn" aria-expanded="false" aria-controls="phonecamDetails" onclick="toggleCamDetails('phone')">Details</button>`,
+		`<button type="button" class="camdetailsbtn" id="maccamDetailsBtn" aria-expanded="false" aria-controls="maccamDetails" onclick="toggleCamDetails('mac')">Details</button>`,
+		`<div id="phonecamDetails" class="camdetails" hidden></div>`,
+		`<div id="maccamDetails" class="camdetails" hidden></div>`,
+		`const camDetailsOpen={phone:false,mac:false}`,
+		`function toggleCamDetails(kind)`, `function setCamDetails(kind,rows)`,
+		// full detail only in Details rows
+		`['Last alert',c.lastNote||'']`, `['Last alert',c.lastAlertNote||'']`,
+		`['Error',c.lastError||'']`, `['ffmpeg',c.ffmpegPath||'']`,
+		`['Reason',s.phone.reason||'Phone not connected']`,
+		// Recent alerts / View all / Live view are real buttons
+		`<button type="button" class="raheadbtn" onclick="openAlertHistory('phone')">Recent alerts</button>`,
+		`<button type="button" class="raheadbtn" onclick="openAlertHistory('mac')">Recent alerts</button>`,
+		`<button type="button" class="raviewall" onclick="openAlertHistory('phone')">View all</button>`,
+		`<button type="button" class="raviewall" onclick="openAlertHistory('mac')">View all</button>`,
+		`<button type="button" onclick="macPreview(true)">`,
+		`<button type="button" onclick="phoneLiveStart(false)">`,
+		`<button type="button" onclick="phoneLiveStart(true)">`,
+		// buttons are in normal flow (no overlay positioning)
+		`button.raheadbtn{margin:0;`, `button.camdetailsbtn{margin:0;`,
+		`.camstatusrow{display:flex;`,
+		// integrated strips kept
+		`id="phoneRecentAlerts"`, `id="macRecentAlerts"`,
+		`id="phoneAlertStrip"`, `id="macAlertStrip"`,
+	} {
+		if !strings.Contains(uiHTML, want) {
+			t.Fatalf("uiHTML missing %q", want)
+		}
+	}
+	for _, banned := range []string{
+		// old long status line / error dumped under the card
+		`function camStatusText(c)`,
+		`t+=' · alerts '`, `t+=' · last motion '`,
+		`if(c.awakeHeld)t+=`, `if(c.lastNote)t+=`,
+		`c.lastError)t+=' · ⚠ '`,
+		`'<div class="bad">'+esc(c.lastError)+'</div>'`,
+		`log('Saved on Mac: '+r.savedTo)`,
+		// labels instead of buttons
+		`<span>Recent alerts</span>`, `.rahead>span`,
+	} {
+		if strings.Contains(uiHTML, banned) {
+			t.Fatalf("uiHTML still contains %q", banned)
+		}
+	}
+	// Live view / Recent alerts buttons sit after (outside) the
+	// preview box, not overlaid on it.
+	idx := func(needle string) int {
+		i := strings.Index(uiHTML, needle)
+		if i < 0 {
+			t.Fatalf("uiHTML missing %q", needle)
+		}
+		return i
+	}
+	if !(idx(`id="maccamPreview"`) < idx(`id="maccamDetails"`) &&
+		idx(`id="maccamDetails"`) < idx(`onclick="macPreview(true)"`) &&
+		idx(`onclick="macPreview(true)"`) < idx(`id="macRecentAlerts"`)) {
+		t.Fatal("Mac Live view button / Recent alerts strip placement wrong")
+	}
+	if ccVersion != "1.8.4" {
+		t.Fatalf("ccVersion = %q, want 1.8.4", ccVersion)
 	}
 }

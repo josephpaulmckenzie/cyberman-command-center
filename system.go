@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const ccVersion = "1.8.3"
+const ccVersion = "1.8.4"
 
 type systemStatus struct {
 	Version       string  `json:"version"`

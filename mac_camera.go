@@ -870,7 +870,7 @@ func (s *server) handleMacCameraFrame(w http.ResponseWriter, r *http.Request) {
 	frame, seq, at := s.macCam.frame()
 	if frame == nil {
 		writeJSON(w, 200, map[string]any{
-			"ok": false, "error": "no frame yet — arm or start preview",
+			"ok": false, "error": "no frame yet — arm or start live view",
 			"macCamera": s.macCam.status(),
 		})
 		return
@@ -902,7 +902,7 @@ func (s *server) handleMacCameraSnapshot(w http.ResponseWriter, r *http.Request)
 	frame, _, _ := s.macCam.frame()
 	if frame == nil {
 		writeJSON(w, 200, map[string]any{
-			"ok": false, "error": "no frame yet — arm or start preview"})
+			"ok": false, "error": "no frame yet — arm or start live view"})
 		return
 	}
 	name := "mac-snapshot-" + time.Now().Format("20060102-150405") + ".jpg"

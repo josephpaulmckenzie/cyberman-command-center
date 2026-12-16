@@ -52,7 +52,7 @@ motion detection (max 1 alert/min); motion saves a snapshot in
 CybermanServer `/files/` (Settings: CybermanServer IP, default
 192.168.254.82:8000), and buzzes your watch with the photo through
 the phone (`POST /api/notify` — phone IP/token must be set above).
-Preview shows the live webcam; Save snapshot (.jpg) downloads the
+Live view shows the live webcam; Save snapshot (.jpg) downloads the
 current frame and saves it on the Mac.
 
 Mac camera requirements, honestly:
@@ -61,9 +61,9 @@ Mac camera requirements, honestly:
   `/opt/local/bin/ffmpeg`; Command Center checks PATH plus
   `/opt/local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`).
   Homebrew alternative: `brew install ffmpeg`.
-- First arm/preview may prompt for **Camera permission** — allow
+- First arm/live view may prompt for **Camera permission** — allow
   it, or check System Settings → Privacy & Security → Camera.
-- The **green camera light stays on** while armed or previewing.
+- The **green camera light stays on** while armed or in live view.
 - Device index 0 is usually the FaceTime camera; change it in
   Settings if another capture device is first (status shows the
   device name once running).
@@ -113,6 +113,31 @@ uptime, LAN IP, Wi-Fi SSID) or "—" when unavailable. Shuffle /
 repeat and Mac-agent **Start** are disabled with tooltips: no real
 action backs them (Replay restarts the song; the agent runs as a
 LaunchAgent Command Center can't launch).
+
+## Camera alerts in the camera cards (v1.8.4)
+
+There is no separate Camera Alerts card. Each camera card —
+**Phone Security Camera** and **Mac Camera** — has a **Recent
+alerts** thumbnail strip at its bottom (3 newest, with
+Today/Yesterday times) and a **View all** button opening that
+camera's full history (12 per page, newest 60, Newer/Older
+paging). Tapping any thumbnail enlarges it in a lightbox with a
+Download button. The Mac strip/history shows local Mac snapshots
+from `~/.cyberman-command-center/snapshots/` and works on its
+own; the Phone strip/history shows phone motion snapshots
+(`cyberman-motion-*.jpg`) from CybermanServer when that server is
+reachable, and is silently empty when it is not — no offline nag.
+The phone can list and fetch the Mac alerts over the LAN endpoint
+(`GET /api/lan/camera/alerts`, `GET /api/lan/camera/alert` on
+:8772, Mac-token auth, never port-forward).
+
+Each camera card's status is one short line (e.g. `Off • Alerts 2 •
+Last motion 1:15 PM • Saved on Mac`); full snapshot paths,
+CybermanServer/watch results, device and error detail sit behind
+that card's **Details** button. **Recent alerts**, **View all**,
+**Live view** (Mac) / **Live rear** / **Live front** (phone) and
+**Details** are real buttons in the card flow, not labels overlaid
+on the preview.
 
 ## Build from source
 ```bash

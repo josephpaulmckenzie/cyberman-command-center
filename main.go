@@ -22,11 +22,12 @@ import (
 )
 
 type server struct {
-	settings *settingsStore
-	clips    *clipStore
-	macCam   *macCamera
-	lyrics   *lyricsClient
-	artwork  *artworkClient
+	settings  *settingsStore
+	clips     *clipStore
+	macCam    *macCamera
+	lyrics    *lyricsClient
+	artwork   *artworkClient
+	alertsDir string // snapshots dir override (tests); "" = ~/.cyberman-command-center/snapshots
 }
 
 func (s *server) phoneClient() *apiClient {
@@ -251,6 +252,9 @@ func main() {
 	mux.HandleFunc("/api/ui/server/files", s.handleServerFiles)
 	mux.HandleFunc("/api/ui/server/download", s.handleServerDownload)
 	mux.HandleFunc("/api/ui/server/upload", s.handleServerUpload)
+	mux.HandleFunc("/api/camera/alerts", s.handleCameraAlerts)
+	mux.HandleFunc("/api/camera/alert/local", s.handleCameraAlertLocal)
+	mux.HandleFunc("/api/camera/alert/server", s.handleCameraAlertServer)
 	mux.HandleFunc("/api/ui/lyrics", s.handleLyrics)
 	mux.HandleFunc("/api/ui/artwork", s.handleArtwork)
 
