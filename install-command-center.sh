@@ -25,6 +25,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>launcher</string>
 <key>CFBundleIdentifier</key><string>com.joseph.cyberman-command-center</string>
 <key>CFBundlePackageType</key><string>APPL</string>
+<key>NSCameraUsageDescription</key><string>Cyberman Command Center uses the Mac camera for the Mac security camera live view and motion alerts.</string>
 <key>LSUIElement</key><false/>
 </dict></plist>
 PLIST
@@ -38,6 +39,10 @@ fi
 open http://127.0.0.1:8771/
 LAUNCH
 chmod +x "$APP/Contents/MacOS/launcher"
+# Sign with the stable bundle identifier so macOS camera permission
+# (NSCameraUsageDescription above) sticks across launches/updates.
+codesign --force --deep --sign - --identifier com.joseph.cyberman-command-center "$APP"
+touch "$APP"
 echo "Installed: $APP"
 echo "Launching…"
 open "$APP"
