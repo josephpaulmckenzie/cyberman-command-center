@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,7 +54,9 @@ func loadSettings(path string) (*settingsStore, error) {
 	st := &settingsStore{path: path, s: defaultSettings()}
 	data, err := os.ReadFile(path)
 	if err == nil {
-		_ = json.Unmarshal(data, &st.s)
+		if err := json.Unmarshal(data, &st.s); err != nil {
+			return nil, fmt.Errorf("decode settings %q: %w", path, err)
+		}
 		st.s = st.s.withDefaults()
 	} else if !os.IsNotExist(err) {
 		return nil, err
@@ -153,11 +156,39 @@ func (st *settingsStore) writeLocked() error {
 	if err := os.MkdirAll(filepath.Dir(st.path), 0o700); err != nil {
 		return err
 	}
+	if err := os.Chmod(filepath.Dir(st.path), 0o700); err != nil {
+		return err
+	}
 	data, err := json.MarshalIndent(st.s, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(st.path, data, 0o600)
+	tmp, err := os.CreateTemp(filepath.Dir(st.path), ".config-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, st.path); err != nil {
+		return err
+	}
+	return os.Chmod(st.path, 0o600)
 }
 
 // setMacCameraSensitivity persists only the sensitivity (v1.8.7),

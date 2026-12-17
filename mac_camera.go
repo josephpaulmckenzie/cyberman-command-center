@@ -623,12 +623,21 @@ func (c *macCamera) startCapture() string {
 	}
 
 	c.mu.Lock()
+	// A second reconcile may have passed its "not running" check
+	// before the first FFmpeg process registered itself. Invalidate
+	// the old generation and kill any process it already published.
+	oldCmd := c.cmd
+	c.cmd = nil
+	c.running = false
 	c.ffmpegPath = ffmpeg
 	c.deviceIdx = dev.Index
 	c.deviceName = dev.Name
 	c.gen++
 	gen := c.gen
 	c.mu.Unlock()
+	if oldCmd != nil && oldCmd.Process != nil {
+		_ = oldCmd.Process.Kill()
+	}
 
 	go c.captureLoop(ffmpeg, dev.Index, gen)
 	return ""
@@ -681,28 +690,20 @@ func (c *macCamera) captureLoop(ffmpeg string, deviceIdx, gen int) {
 	for i, args := range attempts {
 		frames, errText := c.runCapture(ffmpeg, args, gen)
 		if frames > 0 {
-			// It worked, then ended (disarm/stop kills it, or the
-			// camera went away). Only report if still wanted.
-			c.mu.Lock()
-			want := (c.armed || c.preview || c.lanPreview) && gen == c.gen
-			c.running = false
-			if want && c.lastError == "" {
-				c.lastError = "Mac camera stream ended" +
-					ternary(errText != "", ": "+errText, "")
+			// A stale generation must never clear the running state
+			// or finalize a recording owned by a newer capture.
+			streamError := "Mac camera stream ended"
+			if errText != "" {
+				streamError += ": " + errText
 			}
-			c.mu.Unlock()
-			// Capture stopped mid-clip (camera went away or a
-			// stop that bypassed disarm): finalize partial.
-			c.finalizeRecordingAsync("capture stopped")
+			current, want := c.captureEnded(gen, streamError)
+			if current && want {
+				c.finalizeRecordingAsyncForGeneration(gen, "capture stopped")
+			}
 			return
 		}
 		if i == len(attempts)-1 {
-			c.mu.Lock()
-			if gen == c.gen {
-				c.running = false
-				c.lastError = captureErrorText(errText)
-			}
-			c.mu.Unlock()
+			c.captureEnded(gen, captureErrorText(errText))
 			return
 		}
 		// No frames on this attempt: try the looser args, unless
@@ -737,6 +738,41 @@ func captureErrorText(stderrTail string) string {
 	return "Mac camera failed to start (no frames from ffmpeg). " +
 		"Check System Settings -> Privacy & Security -> Camera, " +
 		"and that no other app is holding the webcam."
+}
+
+// captureEnded updates lifecycle state only when gen still owns the
+// camera. It returns (current generation, still wanted).
+func (c *macCamera) captureEnded(gen int, errText string) (bool, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if gen != c.gen {
+		return false, false
+	}
+	c.running = false
+	c.cmd = nil
+	want := c.armed || c.preview || c.lanPreview
+	if want && errText != "" && c.lastError == "" {
+		c.lastError = errText
+	}
+	return true, want
+}
+
+// finalizeRecordingAsyncForGeneration prevents a stale capture loop
+// from detaching a clip that belongs to a newer capture generation.
+func (c *macCamera) finalizeRecordingAsyncForGeneration(gen int, reason string) {
+	c.mu.Lock()
+	if gen != c.gen || c.rec == nil {
+		c.mu.Unlock()
+		return
+	}
+	rec := c.rec
+	c.rec = nil
+	if rec.timer != nil {
+		rec.timer.Stop()
+	}
+	c.encoding++
+	c.mu.Unlock()
+	go c.finishRecording(rec, reason)
 }
 
 // runCapture spawns one ffmpeg attempt and pumps frames until it

@@ -4,18 +4,25 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestPhonePathAllowlist(t *testing.T) {
-	for _, p := range []string{"/api/status", "/api/lights", "/api/lights/status", "/api/texts/send", "/api/clips", "/api/camera/arm", "/api/camera/sensitivity"} {
+	for _, p := range []string{"/api/status", "/api/lights", "/api/lights/status", "/api/texts/send", "/api/clips", "/api/camera/arm", "/api/camera/sensitivity", "/api/spark/reply", "/api/music/nowplaying"} {
 		if !phonePathAllowed(p) {
 			t.Errorf("expected allowed: %s", p)
 		}
 	}
-	for _, p := range []string{"/api/shell", "/api/fs/delete", "/etc/passwd", "/api/lightsX", "/api/cameraX", ""} {
+	for _, p := range []string{
+		"/api/shell", "/api/fs/delete", "/etc/passwd", "/api/lightsX",
+		"/api/cameraX", "", "/api/camera/../../api/shell",
+		"/api/camera/%2e%2e/%2e%2e/api/shell",
+		"/api/camera/arm?next=/api/shell", "/api//camera/arm",
+		"/api\\camera\\arm",
+	} {
 		if phonePathAllowed(p) {
 			t.Errorf("expected blocked: %s", p)
 		}
@@ -47,6 +54,33 @@ func TestSettingsRoundTripAndMasking(t *testing.T) {
 	_ = st2.update(Settings{PhoneHost: "192.168.1.51"})
 	if st2.get().MacToken != "sekret" {
 		t.Fatal("token wiped by empty update")
+	}
+}
+
+func TestSettingsRejectMalformedAndRepairPermissions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadSettings(path); err == nil {
+		t.Fatal("malformed settings JSON must not be silently ignored")
+	}
+	if err := os.WriteFile(path, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := loadSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.update(Settings{PhoneHost: "192.168.1.51"}); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fi.Mode().Perm(); got != 0o600 {
+		t.Fatalf("config permissions = %04o, want 0600", got)
 	}
 }
 
@@ -103,6 +137,32 @@ func TestClientAuthAndErrors(t *testing.T) {
 	sec := fetchSection(newClient("127.0.0.1", 1, ""), "/api/status")
 	if sec.Connected || sec.Reason == "" {
 		t.Fatalf("offline section wrong: %+v", sec)
+	}
+}
+
+func TestClientRejectsMalformedAndOversizedSuccessResponses(t *testing.T) {
+	for name, handler := range map[string]http.HandlerFunc{
+		"malformed JSON": func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("{not-json"))
+		},
+		"oversized JSON": func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(strings.Repeat("x", (8<<20)+1)))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(handler)
+			defer srv.Close()
+			host := strings.TrimPrefix(srv.URL, "http://")
+			parts := strings.Split(host, ":")
+			c := newClient(parts[0], 0, "")
+			// Keep the ephemeral test-server port intact.
+			c.base = srv.URL
+			if _, err := c.get("/"); err == nil {
+				t.Fatal("expected invalid response to fail")
+			}
+		})
 	}
 }
 

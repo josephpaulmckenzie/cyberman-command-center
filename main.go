@@ -131,6 +131,18 @@ var phoneAllowPrefixes = []string{
 }
 
 func phonePathAllowed(p string) bool {
+	// The path is supplied in JSON and proxied to another HTTP
+	// server. Reject alternate URL syntax and traversal before
+	// applying the endpoint-prefix allowlist.
+	if p == "" || p[0] != '/' || p != strings.TrimSpace(p) ||
+		strings.ContainsAny(p, "?#%\\") || strings.Contains(p, "//") {
+		return false
+	}
+	for _, segment := range strings.Split(p, "/")[1:] {
+		if segment == "" || segment == "." || segment == ".." {
+			return false
+		}
+	}
 	for _, pre := range phoneAllowPrefixes {
 		if p == pre || strings.HasPrefix(p, pre+"/") {
 			return true
@@ -245,30 +257,30 @@ func main() {
 	})
 	mux.HandleFunc("/icon.jpg", handleIcon)
 	mux.HandleFunc("/favicon.png", handleFavicon)
-	mux.HandleFunc("/api/ui/status", s.handleStatus)
-	mux.HandleFunc("/api/ui/settings", s.handleSettings)
-	mux.HandleFunc("/api/ui/phone/action", s.handlePhoneAction)
-	mux.HandleFunc("/api/ui/mac/clipboard", s.handleMacClipboard)
-	mux.HandleFunc("/api/ui/clips", s.handleClips)
-	mux.HandleFunc("/api/ui/maccamera/status", s.handleMacCameraStatus)
-	mux.HandleFunc("/api/ui/maccamera/arm", s.handleMacCameraArm)
+	mux.HandleFunc("/api/ui/status", methodOnly(http.MethodGet, s.handleStatus))
+	mux.HandleFunc("/api/ui/settings", methodOnly(http.MethodPost, s.handleSettings))
+	mux.HandleFunc("/api/ui/phone/action", methodOnly(http.MethodPost, s.handlePhoneAction))
+	mux.HandleFunc("/api/ui/mac/clipboard", methodsOnly([]string{http.MethodGet, http.MethodPost}, s.handleMacClipboard))
+	mux.HandleFunc("/api/ui/clips", methodsOnly([]string{http.MethodGet, http.MethodPost}, s.handleClips))
+	mux.HandleFunc("/api/ui/maccamera/status", methodOnly(http.MethodGet, s.handleMacCameraStatus))
+	mux.HandleFunc("/api/ui/maccamera/arm", methodOnly(http.MethodPost, s.handleMacCameraArm))
 	mux.HandleFunc("/api/ui/maccamera/sensitivity", s.handleMacCameraSensitivity)
 	mux.HandleFunc("/api/ui/maccamera/capture-mode", s.handleMacCameraCaptureMode)
-	mux.HandleFunc("/api/ui/maccamera/preview", s.handleMacCameraPreview)
-	mux.HandleFunc("/api/ui/maccamera/frame", s.handleMacCameraFrame)
-	mux.HandleFunc("/api/ui/maccamera/snapshot", s.handleMacCameraSnapshot)
-	mux.HandleFunc("/api/ui/server/status", s.handleServerStatus)
-	mux.HandleFunc("/api/ui/server/files", s.handleServerFiles)
-	mux.HandleFunc("/api/ui/server/download", s.handleServerDownload)
-	mux.HandleFunc("/api/ui/server/upload", s.handleServerUpload)
-	mux.HandleFunc("/api/camera/alerts", s.handleCameraAlerts)
-	mux.HandleFunc("/api/camera/alert/local", s.handleCameraAlertLocal)
-	mux.HandleFunc("/api/camera/alert/server", s.handleCameraAlertServer)
-	mux.HandleFunc("/api/camera/alert/phone", s.handleCameraAlertPhone)
-	mux.HandleFunc("/api/ui/video/mac", s.handleMacVideo)
-	mux.HandleFunc("/api/ui/video/mac/status", s.handleMacVideoStatus)
-	mux.HandleFunc("/api/ui/lyrics", s.handleLyrics)
-	mux.HandleFunc("/api/ui/artwork", s.handleArtwork)
+	mux.HandleFunc("/api/ui/maccamera/preview", methodOnly(http.MethodPost, s.handleMacCameraPreview))
+	mux.HandleFunc("/api/ui/maccamera/frame", methodOnly(http.MethodGet, s.handleMacCameraFrame))
+	mux.HandleFunc("/api/ui/maccamera/snapshot", methodOnly(http.MethodPost, s.handleMacCameraSnapshot))
+	mux.HandleFunc("/api/ui/server/status", methodOnly(http.MethodGet, s.handleServerStatus))
+	mux.HandleFunc("/api/ui/server/files", methodOnly(http.MethodGet, s.handleServerFiles))
+	mux.HandleFunc("/api/ui/server/download", methodOnly(http.MethodGet, s.handleServerDownload))
+	mux.HandleFunc("/api/ui/server/upload", methodOnly(http.MethodPost, s.handleServerUpload))
+	mux.HandleFunc("/api/camera/alerts", methodOnly(http.MethodGet, s.handleCameraAlerts))
+	mux.HandleFunc("/api/camera/alert/local", methodOnly(http.MethodGet, s.handleCameraAlertLocal))
+	mux.HandleFunc("/api/camera/alert/server", methodOnly(http.MethodGet, s.handleCameraAlertServer))
+	mux.HandleFunc("/api/camera/alert/phone", methodOnly(http.MethodGet, s.handleCameraAlertPhone))
+	mux.HandleFunc("/api/ui/video/mac", methodOnly(http.MethodPost, s.handleMacVideo))
+	mux.HandleFunc("/api/ui/video/mac/status", methodOnly(http.MethodGet, s.handleMacVideoStatus))
+	mux.HandleFunc("/api/ui/lyrics", methodOnly(http.MethodGet, s.handleLyrics))
+	mux.HandleFunc("/api/ui/artwork", methodOnly(http.MethodGet, s.handleArtwork))
 
 	// v1.8.2: LAN Mac-camera endpoint for the Android dashboard
 	// (camera routes only, Mac-token auth — see lan.go).
@@ -281,12 +293,13 @@ func main() {
 			fmt.Println("LAN camera endpoint unavailable:", err)
 			return
 		}
+		lanHandler := s.lanMux()
 		for _, ln := range listeners {
 			fmt.Println("Cyberman LAN camera endpoint:",
 				ln.Addr().String(),
 				"(Mac-token auth, never port-forward)")
 			go func(ln net.Listener) {
-				if err := http.Serve(ln, s.lanMux()); err != nil {
+				if err := http.Serve(ln, lanHandler); err != nil {
 					fmt.Println("LAN camera endpoint stopped:", err)
 				}
 			}(ln)
@@ -300,5 +313,5 @@ func main() {
 	if runtime.GOOS == "darwin" && os.Getenv("CCC_NO_OPEN") == "" {
 		_ = exec.Command("open", url).Start()
 	}
-	log.Fatal(http.ListenAndServe(addr, mux))
+	log.Fatal(http.ListenAndServe(addr, localOnly(mux)))
 }

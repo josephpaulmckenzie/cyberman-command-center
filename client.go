@@ -29,7 +29,10 @@ func newClient(host string, port int, token string) *apiClient {
 func (c *apiClient) do(method, path string, body any) (map[string]any, error) {
 	var rdr io.Reader
 	if body != nil {
-		b, _ := json.Marshal(body)
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, fmt.Errorf("encode request JSON: %w", err)
+		}
 		rdr = bytes.NewReader(b)
 	}
 	req, err := http.NewRequest(method, c.base+path, rdr)
@@ -47,15 +50,23 @@ func (c *apiClient) do(method, path string, body any) (map[string]any, error) {
 		return nil, fmt.Errorf("unreachable: %w", err)
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20)) // base64 photo fits
+	const maxResponseBytes = 8 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read API response: %w", err)
+	}
+	if len(data) > maxResponseBytes {
+		return nil, fmt.Errorf("API response exceeds %d-byte limit", maxResponseBytes)
+	}
+
 	var out map[string]any
-	_ = json.Unmarshal(data, &out)
-	if resp.StatusCode == 401 || resp.StatusCode == 403 {
+	decodeErr := json.Unmarshal(data, &out)
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return out, fmt.Errorf("unauthorized (check token)")
 	}
 	if resp.StatusCode >= 300 {
 		msg := ""
-		if out != nil {
+		if decodeErr == nil && out != nil {
 			msg, _ = out["error"].(string)
 		}
 		if msg == "" {
@@ -63,8 +74,11 @@ func (c *apiClient) do(method, path string, body any) (map[string]any, error) {
 		}
 		return out, fmt.Errorf("%s", msg)
 	}
+	if decodeErr != nil {
+		return nil, fmt.Errorf("invalid JSON API response: %w", decodeErr)
+	}
 	if out == nil {
-		out = map[string]any{"ok": true}
+		return nil, fmt.Errorf("invalid JSON API response: expected an object")
 	}
 	return out, nil
 }
