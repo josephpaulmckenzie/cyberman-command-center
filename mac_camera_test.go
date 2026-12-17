@@ -309,6 +309,30 @@ func TestMusicPlayerUI(t *testing.T) {
 	}
 }
 
+func TestStaleCaptureExitCannotClearNewGeneration(t *testing.T) {
+	cam := newMacCamera()
+	cam.gen = 2
+	cam.running = true
+	cam.armed = true
+	cam.lastError = ""
+	cam.rec = &clipRecording{base: "new-session", fps: clipFPS}
+
+	current, wanted := cam.captureEnded(1, "old process ended")
+	if current || wanted {
+		t.Fatalf("stale generation reported current=%v wanted=%v", current, wanted)
+	}
+	if !cam.running {
+		t.Fatal("stale capture exit cleared the newer running state")
+	}
+	if cam.lastError != "" {
+		t.Fatalf("stale capture exit changed lastError: %q", cam.lastError)
+	}
+	cam.finalizeRecordingAsyncForGeneration(1, "stale capture ended")
+	if cam.rec == nil || cam.rec.base != "new-session" {
+		t.Fatal("stale capture exit detached the newer session's recording")
+	}
+}
+
 func TestCaptureAttemptsNative720First(t *testing.T) {
 	attempts := captureAttempts("0:none")
 	if len(attempts) != 3 {

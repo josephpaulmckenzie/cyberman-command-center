@@ -580,7 +580,7 @@ function toggleLog(){const w=$('logWrap');w.style.display=w.style.display==='non
 async function j(u,o){const r=await fetch(u,o);return r.json()}
 function details(data){return '<details><summary>Details</summary><pre>'+esc(JSON.stringify(data,null,1))+'</pre></details>'}
 function prettyMacBattery(raw){const pct=raw.match(/(\d+)%/);if(!pct)return raw;let out=pct[1]+'%';if(/charging/i.test(raw)&&!/discharging/i.test(raw))out+=' · charging';else if(/discharging/i.test(raw))out+=' · on battery';else if(/charged/i.test(raw))out+=' · charged';const rem=raw.match(/(\d+:\d+) remaining/);if(rem&&rem[1]!=='0:00')out+=' · '+rem[1]+' left';return out}
-function kv(rows){return rows.filter(r=>r[1]!==''&&r[1]!=null).map(r=>'<b>'+esc(r[0])+'</b><span>'+r[1]+'</span>').join('')}
+function kv(rows){return rows.filter(r=>r[1]!==''&&r[1]!=null).map(r=>'<b>'+esc(r[0])+'</b><span>'+(r[2]?r[1]:esc(r[1]))+'</span>').join('')}
 function goCard(id){const el=$(id);if(el)el.scrollIntoView({behavior:'smooth',block:'start'})}
 /* clock */
 function tickClock(){const d=new Date();const days=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];const mon=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];let h=d.getHours();const ap=h>=12?'PM':'AM';h=h%12||12;$('clock').textContent=days[d.getDay()]+', '+mon[d.getMonth()]+' '+d.getDate()+', '+d.getFullYear()+'  '+h+':'+String(d.getMinutes()).padStart(2,'0')+' '+ap}
@@ -664,10 +664,10 @@ async function refresh(){
    ['Bridge',bridge?'running':'stopped'],
    ['Notifications',notif?'on':'off'],
    ['Camera permission',phoneD.cameraGranted?'granted':'not granted'],
-   ['Phone API',phoneD.api&&phoneD.api.address?esc(phoneD.api.address):'—']]);
+   ['Phone API',phoneD.api&&phoneD.api.address?phoneD.api.address:'—']]);
   $('phoneDetails').innerHTML=details(phoneD);
  }else{
-  $('phoneKv').innerHTML=kv([['Status','<span class="bad">Not connected</span>'],['Reason',esc(s.phone.reason)]]);
+  $('phoneKv').innerHTML=kv([['Status','<span class="bad">Not connected</span>',true],['Reason',s.phone.reason]]);
   $('phoneDetails').innerHTML='';
  }
  /* lights card */
@@ -690,8 +690,8 @@ async function refresh(){
   $('mac').innerHTML='<span class="good">● Connected</span>'+(d.host?' — '+esc(d.host):'');
   $('macName').textContent='CybermanMac'+(d.version?' v'+d.version:' agent');
   $('mac').innerHTML+='<div class="kv">'+kv([
-   ['Battery',d.battery?esc(prettyMacBattery(String(d.battery))):''],
-   ['Wi-Fi',d.wifi?esc(d.wifi):''],
+   ['Battery',d.battery?prettyMacBattery(String(d.battery)):''],
+   ['Wi-Fi',d.wifi?d.wifi:''],
    ['Disk free',d.diskFreeGB!=null?Math.round(d.diskFreeGB)+' GB':'']])+'</div>'+details(d);
  }else{
   $('mac').innerHTML='<span class="bad">Not connected</span> — '+esc(s.mac.reason);
@@ -707,12 +707,12 @@ async function refresh(){
  else{$('gWifi').style.strokeDashoffset=220;$('gWifiNum').textContent='—';$('gWifiSsid').textContent='—';$('gWifiSsid').title=''}
  if(sys.version){$('ccVer').textContent='v'+sys.version;$('ccVerHeader').textContent='v'+sys.version}
  $('systemKv').innerHTML=kv([
-  ['IP (Phone)',s.settings&&s.settings.phoneHost?esc(s.settings.phoneHost):'—'],
-  ['IP (Mac)',sys.macIp?esc(sys.macIp):'—'],
+  ['IP (Phone)',s.settings&&s.settings.phoneHost?s.settings.phoneHost:'—'],
+  ['IP (Mac)',sys.macIp?sys.macIp:'—'],
   ['Mac uptime',fmtUptime(sys.uptimeSeconds)],
   ['CybermanWatch',phoneD&&phoneD.version?('v'+phoneD.version):'—'],
   ['Command Center','v'+(sys.version||'__CC_VERSION__')],
-  ['CybermanMac',s.mac.connected?('connected'+(s.mac.data&&s.mac.data.version?' v'+s.mac.data.version:'')):'<span class="warn">Not Connected</span>']]);
+  ['CybermanMac',s.mac.connected?('connected'+(s.mac.data&&s.mac.data.version?' v'+s.mac.data.version:'')):'<span class="warn">Not Connected</span>',true]]);
  /* settings prefill (never tokens) */
  if(s.settings){
   if(!$('phoneHost').value)$('phoneHost').value=s.settings.phoneHost||'';
@@ -763,14 +763,14 @@ function renderServer(s){
  if(sec.connected&&d){
   const st=d.storage||{};
   $('serverKv').innerHTML=kv([
-   ['Battery',batt.percent!=null?batt.percent+'% · '+esc(batt.text||''):'—'],
-   ['Uptime',esc(d.uptimeText||fmtUptime(d.uptimeSeconds))],
-   ['Storage',esc(st.text||'—')],
+   ['Battery',batt.percent!=null?batt.percent+'% · '+(batt.text||''):'—'],
+   ['Uptime',d.uptimeText||fmtUptime(d.uptimeSeconds)],
+   ['Storage',st.text||'—'],
    ['Load',Array.isArray(d.load)?d.load.map(x=>Number(x).toFixed(2)).join(' '):'—'],
-   ['Address',esc((d.address||host)+':'+(d.port||port))],
-   ['Version','CybermanServer v'+esc(d.version!=null?d.version:'?')+' · '+esc(d.system||'')+' · Python '+esc(d.python||'')]])+details(d);
+   ['Address',(d.address||host)+':'+(d.port||port)],
+   ['Version','CybermanServer v'+(d.version!=null?d.version:'?')+' · '+(d.system||'')+' · Python '+(d.python||'')]])+details(d);
  }else{
-  $('serverKv').innerHTML=kv([['Status','<span class="bad">Not connected</span>'],['Reason',esc(sec.reason||'unreachable')]]);
+  $('serverKv').innerHTML=kv([['Status','<span class="bad">Not connected</span>',true],['Reason',sec.reason||'unreachable']]);
  }
 }
 async function refreshServer(){await refresh();loadServerFiles()}

@@ -14,6 +14,7 @@ package main
 // a minute locks the endpoint for 5 minutes. Never port-forward.
 
 import (
+	"crypto/sha256"
 	"crypto/subtle"
 	"fmt"
 	"net"
@@ -56,8 +57,10 @@ func (a *lanAuth) check(token, presented string) (ok bool, locked bool) {
 	if now.Before(a.lockedUntil) {
 		return false, true
 	}
+	expected := sha256.Sum256([]byte(token))
+	received := sha256.Sum256([]byte(presented))
 	if token != "" && presented != "" &&
-		subtle.ConstantTimeCompare([]byte(token), []byte(presented)) == 1 {
+		subtle.ConstantTimeCompare(expected[:], received[:]) == 1 {
 		a.failures = nil
 		return true, false
 	}
@@ -103,7 +106,7 @@ func (s *server) lanMux() http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/lan/maccamera/status",
-		guard(s.handleMacCameraStatus))
+		guard(methodOnly(http.MethodGet, s.handleMacCameraStatus)))
 	mux.HandleFunc("/api/lan/maccamera/preview",
 		guard(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost {
@@ -114,18 +117,18 @@ func (s *server) lanMux() http.Handler {
 			s.handleLanMacCameraPreview(w, r)
 		}))
 	mux.HandleFunc("/api/lan/maccamera/frame",
-		guard(s.handleLanMacCameraFrame))
+		guard(methodOnly(http.MethodGet, s.handleLanMacCameraFrame)))
 	mux.HandleFunc("/api/lan/camera/alerts",
-		guard(s.handleLanCameraAlerts))
+		guard(methodOnly(http.MethodGet, s.handleLanCameraAlerts)))
 	mux.HandleFunc("/api/lan/camera/alert",
-		guard(s.handleLanCameraAlert))
+		guard(methodOnly(http.MethodGet, s.handleLanCameraAlert)))
 	mux.HandleFunc("/api/lan/maccamera/sensitivity",
-		guard(s.handleMacCameraSensitivity))
+		guard(methodOnly(http.MethodPost, s.handleMacCameraSensitivity)))
 	mux.HandleFunc("/api/lan/maccamera/capture-mode",
-		guard(s.handleMacCameraCaptureMode))
-	mux.HandleFunc("/api/lan/video/mac", guard(s.handleMacVideo))
+		guard(methodOnly(http.MethodPost, s.handleMacCameraCaptureMode)))
+	mux.HandleFunc("/api/lan/video/mac", guard(methodOnly(http.MethodPost, s.handleMacVideo)))
 	mux.HandleFunc("/api/lan/video/mac/status",
-		guard(s.handleMacVideoStatus))
+		guard(methodOnly(http.MethodGet, s.handleMacVideoStatus)))
 	mux.HandleFunc("/api/lan/maccamera/arm",
 		guard(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost {

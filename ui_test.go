@@ -5,6 +5,16 @@ import (
 	"testing"
 )
 
+func TestKeyValueRenderingEscapesRemoteValues(t *testing.T) {
+	if !strings.Contains(uiHTML, "function kv(rows)") ||
+		!strings.Contains(uiHTML, "(r[2]?r[1]:esc(r[1]))") {
+		t.Fatal("key-value rendering must escape untrusted values by default")
+	}
+	if !strings.Contains(uiHTML, "'<span class=\"bad\">Not connected</span>',true") {
+		t.Fatal("intentional status markup must be explicitly marked as trusted")
+	}
+}
+
 func TestPhotoButtonsChooseCamera(t *testing.T) {
 	for _, want := range []string{
 		`onclick="phonePhoto(false)"`,
