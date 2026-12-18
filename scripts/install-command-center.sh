@@ -2,11 +2,12 @@
 # Install Cyberman Command Center on Joseph's Mac: binary in
 # ~/Documents/Code/cyberman-command-center, .app wrapper in ~/Applications.
 set -euo pipefail
-cd "$(dirname "$0")"
-BIN_SRC="dist/cyberman-command-center-mac-intel"
-[ -f "$BIN_SRC" ] || BIN_SRC="cyberman-command-center-mac-intel"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+BIN_SRC="$REPO_ROOT/dist/cyberman-command-center-mac-intel"
+[ -f "$BIN_SRC" ] || BIN_SRC="$REPO_ROOT/cyberman-command-center-mac-intel"
 if [ ! -f "$BIN_SRC" ]; then
-  echo "ERROR: binary not found next to this script. Download both files first."
+  echo "ERROR: binary not found. Run: bash scripts/build.sh"
   exit 1
 fi
 DEST="$HOME/Documents/Code/cyberman-command-center"
