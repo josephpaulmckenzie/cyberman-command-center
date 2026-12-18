@@ -268,3 +268,19 @@ Mac -> phone/agent calls: settings `phoneTlsFingerprint` /
 direction once the phone API / CybermanMac agent serve TLS; until
 then those two legacy endpoints remain plain HTTP on the LAN
 (never port-forward them).
+
+### Which connections are still plain HTTP, and why
+
+| Connection | Transport today | Why / migration |
+|---|---|---|
+| Phone -> Mac camera (:8772) | **HTTPS, pinned** | Done; no fallback. |
+| Mac -> CybermanWatch phone API (:8770), incl. `/api/notify` alerts and alert listing/proxy | HTTPS pinned **iff** `phoneTlsFingerprint` is set, else legacy HTTP | Phone API does not serve TLS yet. Migration: CybermanWatch serves HTTPS with a self-signed cert, shows its SHA-256 fingerprint; enter it as `phoneTlsFingerprint`. Every phone call path (status, actions, notify, alerts) honors the pin — a configured fingerprint never downgrades to HTTP. |
+| Mac -> CybermanMac agent (:8765) | HTTPS pinned iff `macTlsFingerprint` set, else legacy HTTP | Agent does not serve TLS yet; same migration as phone. |
+| Mac -> CybermanServer (:8000, iPhone): status/files proxy, snapshot/clip uploads | HTTPS pinned iff `serverTlsFingerprint` set, else legacy HTTP | CybermanServer (Python on jailbroken iPhone 7) serves plain HTTP with **no password** — anyone on the Wi-Fi can read/write its files. Coordinated server change required: serve TLS (self-signed cert + printed fingerprint) and add authentication; then set `serverTlsFingerprint` here. Until then treat :8000 as trusted-LAN-only, never port-forward. |
+| Dashboard UI (:8771) | HTTP on 127.0.0.1 only, Origin/Host checked | Loopback only; not reachable from the LAN. |
+| Lyrics/artwork lookups | HTTPS to public APIs | No tokens sent. |
+
+`/api/ui/status` reports this as `transportSecurity`
+(`phone`/`mac`/`server`/`lanCamera`: `https-pinned` or
+`http-legacy`) without exposing any token, so the current state
+is visible in diagnostics.

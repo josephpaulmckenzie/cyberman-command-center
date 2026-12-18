@@ -257,18 +257,21 @@ func (s *server) listServerAlerts() ([]cameraAlert, error) {
 	return pairAlertFiles(files, "server"), nil
 }
 
-func (s *server) phoneBase() (string, string, error) {
+// phoneAlertsClient is the phone-API client for alert listing.
+// It MUST honor PhoneTLSFingerprint like every other phone call:
+// a configured fingerprint means pinned HTTPS, never plaintext.
+func (s *server) phoneAlertsClient() (*apiclient.Client, error) {
 	st := s.settings.Get()
 	host := strings.TrimSpace(st.PhoneHost)
 	if host == "" || strings.ContainsAny(host, "/\\ \t") ||
 		strings.Contains(host, "://") || st.PhoneToken == "" {
-		return "", "", fmt.Errorf("phone IP/token not set in Settings")
+		return nil, fmt.Errorf("phone IP/token not set in Settings")
 	}
 	port := st.PhonePort
 	if port <= 0 || port > 65535 {
 		port = 8770
 	}
-	return fmt.Sprintf("http://%s:%d", host, port), st.PhoneToken, nil
+	return apiclient.NewPinnedTimeout(host, port, st.PhoneToken, st.PhoneTLSFingerprint, 4*time.Second), nil
 }
 
 // listPhoneAlerts fetches the phone's own alert list
@@ -276,11 +279,10 @@ func (s *server) phoneBase() (string, string, error) {
 // re-validated and source is forced to "phone" — the phone's
 // word on its own files is never trusted for paths.
 func (s *server) listPhoneAlerts() ([]cameraAlert, error) {
-	base, token, err := s.phoneBase()
+	client, err := s.phoneAlertsClient()
 	if err != nil {
 		return nil, err
 	}
-	client := apiclient.NewBase(base, token, 4*time.Second)
 	data, err := client.Get("/api/camera/alerts")
 	if err != nil {
 		if strings.Contains(err.Error(), "unauthorized") {
@@ -523,7 +525,7 @@ func (s *server) handleCameraAlertLocal(w http.ResponseWriter, r *http.Request) 
 // whole file with 200, which browsers still play). Per-type cap
 // applies to the total file size when known.
 func proxyAlert(w http.ResponseWriter, r *http.Request, name, upstream string,
-	headers map[string]string, timeout time.Duration, offlineMsg string) {
+	headers map[string]string, timeout time.Duration, offlineMsg, fingerprint string) {
 	req, err := http.NewRequest(http.MethodGet, upstream, nil)
 	if err != nil {
 		writeJSON(w, 502, map[string]any{"ok": false, "error": offlineMsg})
@@ -535,7 +537,7 @@ func proxyAlert(w http.ResponseWriter, r *http.Request, name, upstream string,
 	if rng := r.Header.Get("Range"); rng != "" {
 		req.Header.Set("Range", rng)
 	}
-	client := &http.Client{Timeout: timeout, CheckRedirect: noRedirect}
+	client := apiclient.PinnedHTTPClient(timeout, fingerprint)
 	resp, err := client.Do(req)
 	if err != nil {
 		writeJSON(w, 502, map[string]any{"ok": false, "error": offlineMsg})
@@ -606,7 +608,7 @@ func (s *server) handleCameraAlertServer(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	proxyAlert(w, r, name, base+"/files/"+url.PathEscape(name),
-		nil, 60*time.Second, serverOfflineMsg)
+		nil, 60*time.Second, serverOfflineMsg, s.settings.Get().ServerTLSFingerprint)
 }
 
 // handleCameraAlertPhone: GET /api/camera/alert/phone?name= (UI).
@@ -623,15 +625,24 @@ func (s *server) handleCameraAlertPhone(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "bad file name"})
 		return
 	}
-	base, token, err := s.phoneBase()
-	if err != nil {
-		writeJSON(w, 502, map[string]any{"ok": false, "error": err.Error()})
+	st := s.settings.Get()
+	host := strings.TrimSpace(st.PhoneHost)
+	if host == "" || strings.ContainsAny(host, "/\\ \t") || strings.Contains(host, "://") || st.PhoneToken == "" {
+		writeJSON(w, 502, map[string]any{"ok": false, "error": "phone IP/token not set in Settings"})
 		return
 	}
+	port := st.PhonePort
+	if port <= 0 || port > 65535 {
+		port = 8770
+	}
+	scheme := "http"
+	if strings.TrimSpace(st.PhoneTLSFingerprint) != "" {
+		scheme = "https"
+	}
 	proxyAlert(w, r, name,
-		base+"/api/camera/alert?name="+url.QueryEscape(name),
-		map[string]string{"Authorization": "Bearer " + token},
-		60*time.Second, "phone unreachable")
+		fmt.Sprintf("%s://%s:%d/api/camera/alert?name=%s", scheme, host, port, url.QueryEscape(name)),
+		map[string]string{"Authorization": "Bearer " + st.PhoneToken},
+		60*time.Second, "phone unreachable", st.PhoneTLSFingerprint)
 }
 
 // --- LAN variants (Mac-token guard applied in lan.go) ---

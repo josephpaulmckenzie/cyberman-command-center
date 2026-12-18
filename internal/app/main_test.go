@@ -161,7 +161,7 @@ func TestClientRejectsMalformedAndOversizedSuccessResponses(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(handler)
 			defer srv.Close()
-			c := apiclient.NewBase(srv.URL, "", 25*time.Second)
+			c := apiclient.NewBase(srv.URL, "", 25*time.Second, "")
 			if _, err := c.Get("/"); err == nil {
 				t.Fatal("expected invalid response to fail")
 			}
