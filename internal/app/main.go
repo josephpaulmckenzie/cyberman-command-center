@@ -175,7 +175,10 @@ func (s *server) handlePhoneAction(w http.ResponseWriter, r *http.Request) {
 	// Record outgoing clips in local history.
 	if req.Path == "/api/clipboard" {
 		if t, ok := req.Body["text"].(string); ok {
-			s.clips.Add(t, "phone")
+			if err := s.clips.Add(t, "phone"); err != nil {
+				writeJSON(w, 500, map[string]any{"ok": false, "error": "couldn't save clipboard history: " + err.Error()})
+				return
+			}
 		}
 	}
 	data, err := s.phoneClient().Post(req.Path, req.Body)
@@ -199,7 +202,10 @@ func (s *server) handleMacClipboard(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if t, ok := data["text"].(string); ok {
-			s.clips.Add(t, "mac")
+			if err := s.clips.Add(t, "mac"); err != nil {
+				writeJSON(w, 500, map[string]any{"ok": false, "error": "couldn't save clipboard history: " + err.Error()})
+				return
+			}
 		}
 		data["ok"] = true
 		writeJSON(w, 200, data)
@@ -217,7 +223,10 @@ func (s *server) handleMacClipboard(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": false, "error": apiclient.FriendlyErr(err)})
 		return
 	}
-	s.clips.Add(req.Text, "command-center")
+	if err := s.clips.Add(req.Text, "command-center"); err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "error": "couldn't save clipboard history: " + err.Error()})
+		return
+	}
 	data["ok"] = true
 	writeJSON(w, 200, data)
 }
@@ -237,7 +246,10 @@ func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleClips(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost { // clear
-		s.clips.Clear()
+		if err := s.clips.Clear(); err != nil {
+			writeJSON(w, 500, map[string]any{"ok": false, "error": "couldn't clear clipboard history: " + err.Error()})
+			return
+		}
 		writeJSON(w, 200, map[string]any{"ok": true})
 		return
 	}
