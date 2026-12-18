@@ -13,7 +13,7 @@ this app is built against.
 ## Run it (Intel Mac)
 
 ```bash
-bash install-command-center.sh   # installs binary + .app wrapper, launches it
+bash scripts/install-command-center.sh   # installs binary + .app wrapper, launches it
 ```
 
 Or manually:
@@ -25,6 +25,35 @@ xattr -d com.apple.quarantine ./cyberman-command-center-mac-intel 2>/dev/null
 
 It serves the UI at http://127.0.0.1:8771/ (localhost only) and opens
 your browser. Settings live in `~/.cyberman-command-center/config.json`.
+
+## Code layout
+
+```
+cmd/command-center/   entry point (main -> internal/app.Run)
+internal/app/         server, routes, HTTP handlers, dashboard UI, LAN endpoint
+internal/camera/      Mac webcam via ffmpeg: preview, motion, clips
+internal/config/      settings (~/.cyberman-command-center/config.json)
+internal/apiclient/   JSON client for phone API + CybermanMac agent
+internal/music/       lyrics (LRCLIB) + album artwork lookup
+internal/system/      Mac CPU/RAM/disk/uptime status
+internal/security/    loopback Host/Origin guard + method allowlists
+internal/clipboard/   local clipboard history store
+internal/version/     the single version string (cc-update bumps it here)
+assets/               embedded icon.jpg/favicon.png + AppIcon.icns
+scripts/              build/install/fix scripts + mockup.py (design history)
+```
+
+Build from source:
+
+```bash
+go test ./...
+go build -o cyberman-command-center-mac-intel ./cmd/command-center
+```
+
+On Joseph's Mac, `cc-update` (in `~/bin`) does pull + version bump +
+test + build + install into the .app in one command; it reads/bumps
+the version in `internal/version/version.go` and builds
+`./cmd/command-center`.
 
 ## First setup
 1. Open Command Center → **Settings** card.
