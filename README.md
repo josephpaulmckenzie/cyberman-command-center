@@ -220,7 +220,7 @@ on the preview.
 
 ## Build from source
 ```bash
-./build.sh        # go test + cross-compile darwin/amd64 into dist/
+bash scripts/build.sh        # go vet + tests + cross-compile darwin/amd64 into dist/
 ```
 Stdlib only — no dependencies to fetch.
 
