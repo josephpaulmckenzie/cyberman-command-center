@@ -578,13 +578,13 @@ button.segbtn.on{background:var(--teal);color:#04211c;border-color:var(--teal);f
  </div></div>
 <script>
 const $=id=>document.getElementById(id);
-const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;').replace(/'/g,'&#39;');
 function log(m){$('log').textContent=(typeof m==='string'?m:JSON.stringify(m,null,1))+'\n'+$('log').textContent}
 function toggleLog(){const w=$('logWrap');w.style.display=w.style.display==='none'?'block':'none'}
 async function j(u,o){const r=await fetch(u,o);return r.json()}
 function details(data){return '<details><summary>Details</summary><pre>'+esc(JSON.stringify(data,null,1))+'</pre></details>'}
 function prettyMacBattery(raw){const pct=raw.match(/(\d+)%/);if(!pct)return raw;let out=pct[1]+'%';if(/charging/i.test(raw)&&!/discharging/i.test(raw))out+=' · charging';else if(/discharging/i.test(raw))out+=' · on battery';else if(/charged/i.test(raw))out+=' · charged';const rem=raw.match(/(\d+:\d+) remaining/);if(rem&&rem[1]!=='0:00')out+=' · '+rem[1]+' left';return out}
-function kv(rows){return rows.filter(r=>r[1]!==''&&r[1]!=null).map(r=>'<b>'+esc(r[0])+'</b><span>'+(r[2]?r[1]:esc(r[1]))+'</span>').join('')}
+function safePercent(v){const n=Number(v);return Number.isFinite(n)&&n>=0&&n<=100?Math.round(n):null}\nfunction safeImageBase64(v){return typeof v==='string'&&v.length<=8*1024*1024&&/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(v)?v:''}\nfunction kv(rows){return rows.filter(r=>r[1]!==''&&r[1]!=null).map(r=>'<b>'+esc(r[0])+'</b><span>'+(r[2]?r[1]:esc(r[1]))+'</span>').join('')}
 function goCard(id){const el=$(id);if(el)el.scrollIntoView({behavior:'smooth',block:'start'})}
 /* clock */
 function tickClock(){const d=new Date();const days=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];const mon=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];let h=d.getHours();const ap=h>=12?'PM':'AM';h=h%12||12;$('clock').textContent=days[d.getDay()]+', '+mon[d.getMonth()]+' '+d.getDate()+', '+d.getFullYear()+'  '+h+':'+String(d.getMinutes()).padStart(2,'0')+' '+ap}
@@ -640,13 +640,13 @@ async function refresh(){
  else{pill.className='syspill off';$('sysPillTxt').textContent='SYSTEM OFFLINE'}
  $('svcDotAll').className='dot '+(onlineCount===4?'on':onlineCount>0?'warn':'');
  strip('stripPhone',s.phone.connected?'on':'off',s.phone.connected?'Connected':'Not Connected');
- $('stripPhoneBatt').innerHTML=batt.percent!=null?('<span class="batt"><i style="width:'+Math.max(4,Math.min(100,batt.percent)*0.26)+'px"></i></span> '+batt.percent+'%'):'';
+ $('stripPhoneBatt').innerHTML=safePercent(batt.percent)!=null?('<span class="batt"><i style="width:'+Math.max(4,safePercent(batt.percent)*0.26)+'px"></i></span> '+safePercent(batt.percent)+'%'):'';
  const bridge=!!(phoneD&&phoneD.bridgeRunning),notif=!!(phoneD&&phoneD.notificationAccess);
  if(s.phone.connected&&bridge)strip('stripWatch','on','Bridge running');
  else if(s.phone.connected)strip('stripWatch','warn','Bridge stopped');
  else strip('stripWatch','off','Unknown');
  strip('stripLights',s.lights.connected?'on':'off',s.lights.connected?'Connected':'Not Connected');
- $('stripLightsPct').innerHTML=lightsD&&lightsD.percent!=null?(lightsD.percent+'% <svg class="ic" style="width:16px;height:16px"><use href="#i-sun"/></svg>'):'';
+ $('stripLightsPct').innerHTML=lightsD&&safePercent(lightsD.percent)!=null?(safePercent(lightsD.percent)+'% <svg class="ic" style="width:16px;height:16px"><use href="#i-sun"/></svg>'):'';
  strip('stripMac',s.mac.connected?'on':'off',s.mac.connected?'Connected':'Not Connected');
  $('stripMacHost').textContent=s.mac.connected&&s.mac.data?(s.mac.data.host||''):'';
  svc('svcPhone',s.phone.connected,false);
@@ -1070,7 +1070,7 @@ async function pollNowPlaying(){
  $('npArtist').textContent=np.artist||'—';
  $('npAlbum').textContent=[np.album,np.app].filter(Boolean).join(' · ');
  $('npPlayIcon').innerHTML='<path d="'+(np.playing?PAUSE_PATH:PLAY_PATH)+'"/>';
- if(np.artBase64)$('npArt').innerHTML='<img alt="Album art" src="data:image/jpeg;base64,'+np.artBase64+'">';
+ const art=safeImageBase64(np.artBase64);if(art){const img=document.createElement('img');img.alt='Album art';img.src='data:image/jpeg;base64,'+art;$('npArt').replaceChildren(img)}else{$('npArt').replaceChildren()}
  if(np.volumePercent!=null&&document.activeElement!==$('npVol')){$('npVol').value=np.volumePercent;$('npVolPct').textContent=np.volumePercent+'%'}
  const key=(np.title||'')+'|'+(np.artist||'');
  if(key!==npTrackKey){const had=npTrackKey!=='';npTrackKey=key;if(had&&np.title)addActivity('music','Now playing: '+(np.artist?np.artist+' — ':'')+np.title);fetchLyrics();if(!np.artBase64)fetchArtwork(key)}
