@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"errors"
 	"mime/multipart"
 	"net/http"
 	"strings"
@@ -39,7 +39,7 @@ func (s *server) uploadToServer(name string, data []byte) error {
 	if strings.HasSuffix(strings.ToLower(name), ".mp4") || len(data) > 1<<20 {
 		timeout = 60 * time.Second
 	}
-	client := &http.Client{Timeout: timeout}
+	client := &http.Client{Timeout: timeout, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
 	req, err := http.NewRequest(http.MethodPost, url, &body)
 	if err != nil {
 		return err
@@ -87,8 +87,12 @@ func decodeOn(r *http.Request) (bool, error) {
 		Armed *bool `json:"armed"`
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxCameraControlBody+1))
-	if err != nil { return false, fmt.Errorf("read camera control body: %w", err) }
-	if len(raw) > maxCameraControlBody { return false, fmt.Errorf("camera control body too large") }
+	if err != nil {
+		return false, fmt.Errorf("read camera control body: %w", err)
+	}
+	if len(raw) > maxCameraControlBody {
+		return false, fmt.Errorf("camera control body too large")
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if err := dec.Decode(&req); err != nil {
 		return false, fmt.Errorf("invalid camera control JSON: %w", err)
@@ -117,7 +121,9 @@ func cameraControlValue(w http.ResponseWriter, r *http.Request) (bool, bool) {
 
 func (s *server) handleMacCameraArm(w http.ResponseWriter, r *http.Request) {
 	on, ok := cameraControlValue(w, r)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	errText := s.macCam.SetArmed(on)
 	writeJSON(w, 200, map[string]any{
 		"ok": errText == "", "error": errText,
@@ -139,7 +145,9 @@ func (s *server) handleMacCameraSensitivity(w http.ResponseWriter, r *http.Reque
 	var req struct {
 		Sensitivity string `json:"sensitivity"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeStrictJSON(w, r, 4096, &req) {
+		return
+	}
 	sens, ok := camera.ParseSensitivity(req.Sensitivity)
 	if !ok {
 		writeJSON(w, 400, map[string]any{
@@ -175,7 +183,9 @@ func (s *server) handleMacCameraCaptureMode(w http.ResponseWriter, r *http.Reque
 	var req struct {
 		CaptureMode string `json:"captureMode"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeStrictJSON(w, r, 4096, &req) {
+		return
+	}
 	mode, ok := camera.ParseCaptureMode(req.CaptureMode)
 	if !ok {
 		writeJSON(w, 400, map[string]any{
@@ -199,7 +209,9 @@ func (s *server) handleMacCameraCaptureMode(w http.ResponseWriter, r *http.Reque
 
 func (s *server) handleMacCameraPreview(w http.ResponseWriter, r *http.Request) {
 	on, ok := cameraControlValue(w, r)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	errText := s.macCam.SetPreview(on)
 	writeJSON(w, 200, map[string]any{
 		"ok": errText == "", "error": errText,
@@ -228,7 +240,9 @@ func (s *server) handleMacCameraFrame(w http.ResponseWriter, r *http.Request) {
 // LAN preview handlers (v1.8.2): phone dashboard live view.
 func (s *server) handleLanMacCameraPreview(w http.ResponseWriter, r *http.Request) {
 	on, ok := cameraControlValue(w, r)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	errText := s.macCam.SetLanPreview(on)
 	writeJSON(w, 200, map[string]any{
 		"ok": errText == "", "error": errText,

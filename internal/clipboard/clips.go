@@ -2,10 +2,12 @@
 package clipboard
 
 import (
+	"bytes"
+	"cyberman-command-center/internal/securefile"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -27,14 +29,41 @@ type Store struct {
 
 const MaxClips = 50
 
-func Load(path string) *Store {
-	cs := &Store{path: path}
-	if data, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(data, &cs.entries)
+// Load secures an existing history file (0600, parent 0700) before
+// reading it and fails safely if it cannot. A missing file starts
+// empty. Malformed/trailing JSON is an error, not silent data loss.
+func Load(path string) (*Store, error) {
+	if err := securefile.SecureExisting(path); err != nil {
+		return nil, fmt.Errorf("secure clipboard history: %w", err)
 	}
-	return cs
+	cs := &Store{path: path}
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return cs, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return cs, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(&cs.entries); err != nil {
+		return nil, fmt.Errorf("decode clipboard history: %w", err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return nil, fmt.Errorf("decode clipboard history: trailing data")
+	}
+	if len(cs.entries) > MaxClips {
+		cs.entries = cs.entries[:MaxClips]
+	}
+	return cs, nil
 }
 
+// Add is transactional: the candidate history is persisted first
+// and memory is swapped only after the write succeeds, so a failed
+// write never leaves memory ahead of disk.
 func (cs *Store) Add(text, source string) error {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -48,11 +77,17 @@ func (cs *Store) Add(text, source string) error {
 	if len(cs.entries) > 0 && cs.entries[0].Text == text {
 		return nil // dedupe consecutive
 	}
-	cs.entries = append([]Entry{{Text: text, Source: source, At: time.Now().UnixMilli()}}, cs.entries...)
-	if len(cs.entries) > MaxClips {
-		cs.entries = cs.entries[:MaxClips]
+	candidate := make([]Entry, 0, len(cs.entries)+1)
+	candidate = append(candidate, Entry{Text: text, Source: source, At: time.Now().UnixMilli()})
+	candidate = append(candidate, cs.entries...)
+	if len(candidate) > MaxClips {
+		candidate = candidate[:MaxClips]
 	}
-	return cs.saveLocked()
+	if err := cs.saveEntries(candidate); err != nil {
+		return err
+	}
+	cs.entries = candidate
+	return nil
 }
 
 func (cs *Store) List(query string, limit int) []Entry {
@@ -71,28 +106,28 @@ func (cs *Store) List(query string, limit int) []Entry {
 	return out
 }
 
+// Clear is transactional like Add: disk first, then memory.
 func (cs *Store) Clear() error {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-	cs.entries = nil
-	return cs.saveLocked()
+	candidate := []Entry{}
+	if err := cs.saveEntries(candidate); err != nil {
+		return err
+	}
+	cs.entries = candidate
+	return nil
 }
 
-func (cs *Store) saveLocked() error {
-	dir := filepath.Dir(cs.path)
-	if err := os.MkdirAll(dir, 0o700); err != nil { return fmt.Errorf("create clipboard directory: %w", err) }
-	if err := os.Chmod(dir, 0o700); err != nil { return fmt.Errorf("secure clipboard directory: %w", err) }
-	data, err := json.Marshal(cs.entries)
-	if err != nil { return fmt.Errorf("encode clipboard history: %w", err) }
-	tmp, err := os.CreateTemp(dir, ".clips-*.tmp")
-	if err != nil { return fmt.Errorf("create clipboard temp file: %w", err) }
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o600); err != nil { _ = tmp.Close(); return fmt.Errorf("secure clipboard temp file: %w", err) }
-	if _, err := tmp.Write(data); err != nil { _ = tmp.Close(); return fmt.Errorf("write clipboard history: %w", err) }
-	if err := tmp.Sync(); err != nil { _ = tmp.Close(); return fmt.Errorf("sync clipboard history: %w", err) }
-	if err := tmp.Close(); err != nil { return fmt.Errorf("close clipboard history: %w", err) }
-	if err := os.Rename(tmpName, cs.path); err != nil { return fmt.Errorf("replace clipboard history: %w", err) }
-	if err := os.Chmod(cs.path, 0o600); err != nil { return fmt.Errorf("secure clipboard history: %w", err) }
+func (cs *Store) saveEntries(entries []Entry) error {
+	if entries == nil {
+		entries = []Entry{}
+	}
+	data, err := json.Marshal(entries)
+	if err != nil {
+		return fmt.Errorf("encode clipboard history: %w", err)
+	}
+	if err := securefile.AtomicWrite(cs.path, data); err != nil {
+		return fmt.Errorf("save clipboard history: %w", err)
+	}
 	return nil
 }

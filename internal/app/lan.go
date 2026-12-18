@@ -44,57 +44,129 @@ func listenLanCamera(port int) ([]net.Listener, error) {
 	return listeners, nil
 }
 
-type lanAuth struct {
-	mu          sync.Mutex
+const (
+	lanMaxFailures   = 10
+	lanFailureWindow = time.Minute
+	lanLockout       = 5 * time.Minute
+	// Bounded memory: at most this many client entries are kept;
+	// expired entries are pruned first, then the stalest entry is
+	// evicted. A flood of source IPs cannot grow this without limit.
+	lanMaxClients = 1024
+)
+
+type lanClientState struct {
 	failures    []time.Time
 	lockedUntil time.Time
-	now         func() time.Time
+	lastSeen    time.Time
 }
 
-func (a *lanAuth) check(token, presented string) (ok bool, locked bool) {
+// lanAuth rate-limits per client IP so one unauthenticated device
+// cannot lock out the paired phone.
+type lanAuth struct {
+	mu      sync.Mutex
+	clients map[string]*lanClientState
+	now     func() time.Time
+}
+
+func newLanAuth() *lanAuth {
+	return &lanAuth{clients: map[string]*lanClientState{}, now: time.Now}
+}
+
+// clientKey identifies a client by the TCP peer IP only.
+// X-Forwarded-For and friends are deliberately ignored: on a LAN
+// listener with no trusted proxy they are attacker-controlled and
+// would let one device spoof its way around (or into) a lockout.
+func clientKey(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.String()
+	}
+	return host
+}
+
+func (a *lanAuth) check(client, token, presented string) (ok bool, locked bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.clients == nil {
+		a.clients = map[string]*lanClientState{}
+	}
 	now := a.now()
-	if now.Before(a.lockedUntil) {
+	a.pruneLocked(now)
+	st, exists := a.clients[client]
+	if !exists {
+		if len(a.clients) >= lanMaxClients {
+			a.evictStalestLocked()
+		}
+		st = &lanClientState{}
+		a.clients[client] = st
+	}
+	st.lastSeen = now
+	if now.Before(st.lockedUntil) {
 		return false, true
 	}
 	expected := sha256.Sum256([]byte(token))
 	received := sha256.Sum256([]byte(presented))
 	if token != "" && presented != "" &&
 		subtle.ConstantTimeCompare(expected[:], received[:]) == 1 {
-		a.failures = nil
+		st.failures = nil
 		return true, false
 	}
-	cutoff := now.Add(-time.Minute)
-	kept := a.failures[:0]
-	for _, t := range a.failures {
+	cutoff := now.Add(-lanFailureWindow)
+	kept := st.failures[:0]
+	for _, t := range st.failures {
 		if t.After(cutoff) {
 			kept = append(kept, t)
 		}
 	}
-	a.failures = append(kept, now)
-	if len(a.failures) >= 10 {
-		a.lockedUntil = now.Add(5 * time.Minute)
-		a.failures = nil
+	st.failures = append(kept, now)
+	if len(st.failures) >= lanMaxFailures {
+		st.lockedUntil = now.Add(lanLockout)
+		st.failures = nil
 		return false, true
 	}
 	return false, false
 }
 
+// pruneLocked drops entries whose lockout and failure window have
+// both expired.
+func (a *lanAuth) pruneLocked(now time.Time) {
+	for key, st := range a.clients {
+		if now.After(st.lockedUntil) &&
+			now.Sub(st.lastSeen) > lanFailureWindow+lanLockout {
+			delete(a.clients, key)
+		}
+	}
+}
+
+func (a *lanAuth) evictStalestLocked() {
+	var stalestKey string
+	var stalest time.Time
+	for key, st := range a.clients {
+		if stalestKey == "" || st.lastSeen.Before(stalest) {
+			stalestKey, stalest = key, st.lastSeen
+		}
+	}
+	if stalestKey != "" {
+		delete(a.clients, stalestKey)
+	}
+}
+
 // lanMux builds the LAN-only mux: Mac camera + Mac website-video
 // routes, nothing else.
 func (s *server) lanMux() http.Handler {
-	auth := &lanAuth{now: time.Now}
+	auth := newLanAuth()
 	guard := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			presented := strings.TrimSpace(
 				strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-			ok, locked := auth.check(s.settings.Get().MacToken, presented)
+			ok, locked := auth.check(clientKey(r), s.settings.Get().MacToken, presented)
 			if locked {
 				writeJSON(w, 429, map[string]any{
-					"ok": false,
-					"error": "too many failed attempts — locked " +
-						"for 5 minutes"})
+					"ok":    false,
+					"error": "too many failed attempts — this device is locked out for 5 minutes"})
 				return
 			}
 			if !ok {

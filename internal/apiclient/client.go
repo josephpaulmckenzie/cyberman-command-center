@@ -4,10 +4,16 @@ package apiclient
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -20,28 +26,82 @@ type Client struct {
 	hc    *http.Client
 }
 
+// noRedirects: a redirect could bounce a bearer-token request to
+// a different host; LAN agents never legitimately redirect.
+func noRedirects(_ *http.Request, _ []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+func httpClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, CheckRedirect: noRedirects}
+}
+
+// pinnedTransport returns a transport that accepts exactly the
+// given SHA-256 certificate fingerprint (hex, colons ok).
+func pinnedTransport(fingerprint string) *http.Transport {
+	want := strings.ToLower(strings.NewReplacer(":", "", " ", "").Replace(fingerprint))
+	return &http.Transport{
+		TLSClientConfig: &tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			InsecureSkipVerify: true, // replaced by the pin check below
+			VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+				if len(rawCerts) == 0 {
+					return fmt.Errorf("server presented no certificate")
+				}
+				sum := sha256.Sum256(rawCerts[0])
+				if got := hex.EncodeToString(sum[:]); got != want {
+					return fmt.Errorf("certificate fingerprint mismatch")
+				}
+				return nil
+			},
+		},
+	}
+}
+
+func hostPort(host string, port int) string {
+	host = strings.TrimSpace(host)
+	// Settings validation already rejects scheme/path smuggling;
+	// JoinHostPort additionally brackets IPv6 correctly.
+	return net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port))
+}
+
 func New(host string, port int, token string) *Client {
 	return &Client{
-		base:  fmt.Sprintf("http://%s:%d", strings.TrimSpace(host), port),
+		base:  "http://" + hostPort(host, port),
 		token: token,
-		hc:    &http.Client{Timeout: 25 * time.Second}, // photo/lights can take seconds
+		hc:    httpClient(25 * time.Second), // photo/lights can take seconds
 	}
+}
+
+// NewPinned is New over HTTPS with certificate pinning. When a
+// fingerprint is configured there is NO plaintext fallback: a
+// wrong/absent cert fails the request.
+func NewPinned(host string, port int, token, fingerprint string) *Client {
+	c := New(host, port, token)
+	if strings.TrimSpace(fingerprint) != "" {
+		c.base = "https://" + hostPort(host, port)
+		c.hc.Transport = pinnedTransport(fingerprint)
+	}
+	return c
 }
 
 // NewTimeout is New with a caller-chosen HTTP timeout.
 func NewTimeout(host string, port int, token string, timeout time.Duration) *Client {
 	c := New(host, port, token)
-	c.hc = &http.Client{Timeout: timeout}
+	c.hc = httpClient(timeout)
 	return c
 }
 
 // NewBase builds a client for an already-formed base URL with a
 // caller-chosen timeout (alert listing uses a short one).
 func NewBase(base, token string, timeout time.Duration) *Client {
-	return &Client{base: base, token: token, hc: &http.Client{Timeout: timeout}}
+	return &Client{base: strings.TrimSuffix(base, "/"), token: token, hc: httpClient(timeout)}
 }
 
 func (c *Client) Do(method, path string, body any) (map[string]any, error) {
+	if !strings.HasPrefix(path, "/") || strings.Contains(path, "://") {
+		return nil, fmt.Errorf("invalid API path")
+	}
 	var rdr io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)

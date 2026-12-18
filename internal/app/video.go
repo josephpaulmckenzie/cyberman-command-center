@@ -123,22 +123,38 @@ func setVolumeScript(level int) string {
 }
 
 // videoJS picks the playing (else largest) <video> and applies the
-// action, returning "playing"/"paused"/"novideo". Single quotes only,
-// so it embeds safely in an AppleScript double-quoted string.
+// action. play() returns a promise that can reject (autoplay
+// policy, interrupted load); AppleScript cannot await it, so the
+// outcome is recorded on window.__ccVideoState and Go polls
+// videoStateJS until it settles. Returns:
+//
+//	'novideo' | 'paused' | 'playing' | 'pending'
+//
+// 'pending' means the play() promise has not settled yet — success
+// is never reported before playback actually starts. Single quotes
+// only, so it embeds safely in an AppleScript double-quoted string.
 func videoJS(action string) string {
 	return "(function(){var vs=[].slice.call(document.querySelectorAll('video'));" +
 		"if(!vs.length)return 'novideo';" +
 		"vs.sort(function(a,b){return ((b.paused?0:1e12)+b.clientWidth*b.clientHeight)-((a.paused?0:1e12)+a.clientWidth*a.clientHeight)});" +
-		"var v=vs[0],act='" + action + "';" +
-		"if(act==='play'||(act==='toggle'&&v.paused)){var p=v.play();if(p&&p.catch)p.catch(function(){});}" +
-		"else if(act==='pause'||(act==='toggle'&&!v.paused)){v.pause();}" +
+		"var v=vs[0],act='" + action + "';window.__ccVideo=v;" +
+		"if(act==='play'||(act==='toggle'&&v.paused)){" +
+		"window.__ccVideoState='pending';" +
+		"var p;try{p=v.play()}catch(e){window.__ccVideoState='error:'+(e&&e.name?e.name:'play-failed');return window.__ccVideoState}" +
+		"if(p&&p.then){p.then(function(){window.__ccVideoState=v.paused?'paused':'playing'}," +
+		"function(e){window.__ccVideoState='error:'+(e&&e.name?e.name:'play-rejected')});return 'pending'}" +
+		"window.__ccVideoState=v.paused?'paused':'playing';return window.__ccVideoState}" +
+		"if(act==='pause'||(act==='toggle'&&!v.paused)){v.pause();window.__ccVideoState='paused';return 'paused'}" +
 		"return v.paused?'paused':'playing';})()"
 }
 
-// videoJSScript wraps videoJS in the frontmost browser's AppleScript
-// form. ok=false for Firefox/unknown (no JS route).
-func videoJSScript(app, action string) (string, bool) {
-	js := videoJS(action)
+// videoStateJS reads back the settled play() outcome recorded by
+// videoJS: 'pending' | 'playing' | 'paused' | 'error:<name>'.
+const videoStateJS = "(function(){if(window.__ccVideoState)return window.__ccVideoState;" +
+	"var v=window.__ccVideo;if(!v)return 'novideo';return v.paused?'paused':'playing'})()"
+
+// videoJSScriptFor wraps arbitrary JS in the browser's AppleScript form.
+func videoJSScriptFor(app, js string) (string, bool) {
 	switch browserKindOf(app) {
 	case browserSafari:
 		return `tell application "Safari" to do JavaScript "` + js +
@@ -148,6 +164,12 @@ func videoJSScript(app, action string) (string, bool) {
 			`" to execute front window's active tab javascript "` + js + `"`, true
 	}
 	return "", false
+}
+
+// videoJSScript wraps videoJS in the frontmost browser's AppleScript
+// form. ok=false for Firefox/unknown (no JS route).
+func videoJSScript(app, action string) (string, bool) {
+	return videoJSScriptFor(app, videoJS(action))
 }
 
 func clampVolume(v int) int {
@@ -317,13 +339,31 @@ func (s *server) doMacVideoPlayPause(req videoRequest) (map[string]any, string) 
 	if script, ok := videoJSScript(st.FrontmostApp, req.Action); ok {
 		out, jerr := s.osa()(script)
 		state := strings.TrimSpace(out)
+		if jerr == nil && state == "pending" {
+			// play() promise in flight: poll until it settles
+			// (autoplay rejections land here) instead of guessing.
+			state = s.pollVideoState(st.FrontmostApp)
+		}
+		if jerr == nil && strings.HasPrefix(state, "error:") {
+			// Playback was actually attempted and rejected. Report
+			// the failure; do NOT spacebar-toggle, which could
+			// pause a video that started in the meantime.
+			name := strings.TrimPrefix(state, "error:")
+			return nil, "The browser refused to play in " + st.FrontmostApp +
+				" (" + name + ") — autoplay may be blocked; " +
+				"click play in the browser once, then try again."
+		}
 		if jerr == nil && (state == "playing" || state == "paused") {
-			msg := "Video " + state + " in " + st.FrontmostApp
 			if req.Action == "play" && state == "paused" {
-				msg = "Tried to play in " + st.FrontmostApp +
+				return nil, "Tried to play in " + st.FrontmostApp +
 					" but the video is still paused (the site may block it)"
 			}
-			return videoResult(req, st, "javascript", msg), ""
+			if req.Action == "pause" && state == "playing" {
+				return nil, "Tried to pause in " + st.FrontmostApp +
+					" but the video is still playing"
+			}
+			return videoResult(req, st, "javascript",
+				"Video "+state+" in "+st.FrontmostApp), ""
 		}
 		// JS unavailable (Allow JavaScript from Apple Events off)
 		// or no <video> on the page: fall through to spacebar.
@@ -335,6 +375,34 @@ func (s *server) doMacVideoPlayPause(req videoRequest) (map[string]any, string) 
 		"Sent spacebar to "+st.FrontmostApp+", which toggles "+
 			"play/pause (exact play/pause needs the browser's "+
 			"\"Allow JavaScript from Apple Events\" setting on)"), ""
+}
+
+// pollVideoState waits for a pending play() promise to settle.
+// Bounded (~2s); on timeout the last seen state is returned and
+// 'pending' is reported by the caller as still-paused failure for
+// play (never as success).
+func (s *server) pollVideoState(app string) string {
+	script, ok := videoJSScriptFor(app, videoStateJS)
+	if !ok {
+		return "paused"
+	}
+	state := "pending"
+	for i := 0; i < 20; i++ {
+		if s.videoPollSleep != nil {
+			s.videoPollSleep()
+		} else {
+			time.Sleep(100 * time.Millisecond)
+		}
+		out, err := s.osa()(script)
+		if err != nil {
+			return "paused"
+		}
+		state = strings.TrimSpace(out)
+		if state != "pending" && state != "" {
+			return state
+		}
+	}
+	return "paused"
 }
 
 func (s *server) handleMacVideoStatus(w http.ResponseWriter, r *http.Request) {
@@ -365,7 +433,8 @@ func (s *server) handleMacVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	var req videoRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-	if err := dec.Decode(&req); err != nil {
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || !jsonEOF(dec) {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "bad JSON"})
 		return
 	}

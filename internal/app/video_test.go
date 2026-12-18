@@ -375,3 +375,72 @@ func TestVideoUIStrings(t *testing.T) {
 		t.Fatalf("version.Version = %q, want 1.8.10", version.Version)
 	}
 }
+
+// pendingFake: play() returns 'pending', then the poll script
+// reports settled state.
+func pendingFake(app, settled string) *fakeOsa {
+	f := &fakeOsa{}
+	f.handler = func(script string) (string, error) {
+		switch {
+		case script == frontmostVolumeScript:
+			return app + "\n40", nil
+		case strings.Contains(script, "__ccVideoState") && !strings.Contains(script, "querySelectorAll"):
+			return settled, nil
+		case strings.Contains(script, "querySelectorAll"):
+			return "pending", nil
+		case script == spaceKeystrokeScript:
+			return "", nil
+		}
+		return "", errors.New("unexpected script: " + script)
+	}
+	return f
+}
+
+func TestVideoPlayPromiseSettlesPlaying(t *testing.T) {
+	f := pendingFake("Safari", "playing")
+	s := videoServer(f)
+	s.videoPollSleep = func() {}
+	out, errMsg := s.doMacVideo(videoRequest{Action: "play"})
+	if errMsg != "" || out["ok"] != true || out["method"] != "javascript" {
+		t.Fatalf("settled playing: out=%+v err=%q", out, errMsg)
+	}
+	if f.saw("keystroke") {
+		t.Fatal("space fallback must not run after successful play")
+	}
+}
+
+func TestVideoPlayPromiseRejected(t *testing.T) {
+	f := pendingFake("Google Chrome", "error:NotAllowedError")
+	s := videoServer(f)
+	s.videoPollSleep = func() {}
+	out, errMsg := s.doMacVideo(videoRequest{Action: "play"})
+	if out != nil || !strings.Contains(errMsg, "NotAllowedError") {
+		t.Fatalf("rejected play must report failure: out=%+v err=%q", out, errMsg)
+	}
+	if f.saw("keystroke") {
+		t.Fatal("rejected play must not spacebar-toggle")
+	}
+}
+
+func TestVideoPlayStillPausedIsFailure(t *testing.T) {
+	f := pendingFake("Safari", "paused")
+	s := videoServer(f)
+	s.videoPollSleep = func() {}
+	out, errMsg := s.doMacVideo(videoRequest{Action: "play"})
+	if out != nil || !strings.Contains(errMsg, "still paused") {
+		t.Fatalf("paused after play must be failure: out=%+v err=%q", out, errMsg)
+	}
+}
+
+func TestVideoJSRecordsPromiseOutcome(t *testing.T) {
+	js := videoJS("play")
+	for _, want := range []string{"v.play()", "p.then", "__ccVideoState='pending'",
+		"error:", "'novideo'"} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("videoJS missing %q: %s", want, js)
+		}
+	}
+	if strings.Contains(js, "p.catch(function(){})") {
+		t.Fatal("play() rejection must not be swallowed")
+	}
+}

@@ -1,4 +1,7 @@
 #!/bin/bash
+# WARNING: legacy installer — prefer cc-update, which installs into
+# the .app and preserves camera/mic keys + signing. This script
+# still copies the binary into ~/Documents/Code (known trap).
 # Install Cyberman Command Center on Joseph's Mac: binary in
 # ~/Documents/Code/cyberman-command-center, .app wrapper in ~/Applications.
 set -euo pipefail
@@ -26,6 +29,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>launcher</string>
 <key>CFBundleIdentifier</key><string>com.joseph.cyberman-command-center</string>
 <key>CFBundlePackageType</key><string>APPL</string>
+<key>NSMicrophoneUsageDescription</key><string>Cyberman Command Center may use the Mac microphone for camera features.</string>
 <key>NSCameraUsageDescription</key><string>Cyberman Command Center uses the Mac camera for the Mac security camera live view and motion alerts.</string>
 <key>LSUIElement</key><false/>
 </dict></plist>

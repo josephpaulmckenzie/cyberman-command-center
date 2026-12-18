@@ -1144,8 +1144,16 @@ func SaveSnapshotLocal(name string, jpegBytes []byte) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
+	// MkdirAll does not tighten a pre-existing directory, and
+	// WriteFile does not tighten a pre-existing file.
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return "", err
+	}
 	path := filepath.Join(dir, name)
 	if err := os.WriteFile(path, jpegBytes, 0o600); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
 		return "", err
 	}
 	return path, nil

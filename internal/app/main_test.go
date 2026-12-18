@@ -89,7 +89,10 @@ func TestSettingsRejectMalformedAndRepairPermissions(t *testing.T) {
 }
 
 func TestClipStore(t *testing.T) {
-	cs := clipboard.Load(filepath.Join(t.TempDir(), "clips.json"))
+	cs, err := clipboard.Load(filepath.Join(t.TempDir(), "clips.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	cs.Add("hello", "mac")
 	cs.Add("hello", "mac") // dedupe consecutive
 	cs.Add("Bob Dylan link", "phone")
@@ -169,7 +172,8 @@ func TestClientRejectsMalformedAndOversizedSuccessResponses(t *testing.T) {
 func TestStatusGracefulOffline(t *testing.T) {
 	dir := t.TempDir()
 	settings, _ := config.Load(filepath.Join(dir, "config.json"))
-	s := &server{settings: settings, clips: clipboard.Load(filepath.Join(dir, "clips.json"))}
+	clips, _ := clipboard.Load(filepath.Join(dir, "clips.json"))
+	s := &server{settings: settings, clips: clips}
 	rec := httptest.NewRecorder()
 	s.handleStatus(rec, httptest.NewRequest("GET", "/api/ui/status", nil))
 	var out map[string]any

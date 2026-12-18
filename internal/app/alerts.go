@@ -535,7 +535,7 @@ func proxyAlert(w http.ResponseWriter, r *http.Request, name, upstream string,
 	if rng := r.Header.Get("Range"); rng != "" {
 		req.Header.Set("Range", rng)
 	}
-	client := &http.Client{Timeout: timeout}
+	client := &http.Client{Timeout: timeout, CheckRedirect: noRedirect}
 	resp, err := client.Do(req)
 	if err != nil {
 		writeJSON(w, 502, map[string]any{"ok": false, "error": offlineMsg})

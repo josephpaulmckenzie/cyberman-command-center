@@ -81,21 +81,21 @@ func TestLanCameraAuth(t *testing.T) {
 
 func TestLanAuthLockout(t *testing.T) {
 	now := time.Now()
-	auth := &lanAuth{now: func() time.Time { return now }}
+	auth := &lanAuth{clients: map[string]*lanClientState{}, now: func() time.Time { return now }}
 	for i := 0; i < 9; i++ {
-		if ok, locked := auth.check("secret", "wrong"); ok || locked {
+		if ok, locked := auth.check("192.168.1.10", "secret", "wrong"); ok || locked {
 			t.Fatalf("attempt %d: ok=%v locked=%v", i, ok, locked)
 		}
 	}
-	if _, locked := auth.check("secret", "wrong"); !locked {
+	if _, locked := auth.check("192.168.1.10", "secret", "wrong"); !locked {
 		t.Fatal("10th failure should lock")
 	}
 	// Even the right token is refused while locked.
-	if ok, locked := auth.check("secret", "secret"); ok || !locked {
+	if ok, locked := auth.check("192.168.1.10", "secret", "secret"); ok || !locked {
 		t.Fatal("locked endpoint must refuse correct token too")
 	}
 	now = now.Add(6 * time.Minute)
-	if ok, _ := auth.check("secret", "secret"); !ok {
+	if ok, _ := auth.check("192.168.1.10", "secret", "secret"); !ok {
 		t.Fatal("after lockout expiry correct token should pass")
 	}
 }
@@ -250,5 +250,83 @@ func TestLanMacCameraSensitivity(t *testing.T) {
 	if rec.Code != 200 ||
 		!strings.Contains(rec.Body.String(), `"sensitivity":"low"`) {
 		t.Fatalf("status: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestLanAuthPerClientIsolation(t *testing.T) {
+	now := time.Now()
+	auth := &lanAuth{clients: map[string]*lanClientState{}, now: func() time.Time { return now }}
+	attacker, phone := "192.168.1.66", "192.168.1.80"
+	for i := 0; i < 10; i++ {
+		auth.check(attacker, "secret", "wrong")
+	}
+	if ok, locked := auth.check(attacker, "secret", "secret"); ok || !locked {
+		t.Fatal("attacker should be locked out")
+	}
+	// The paired phone is unaffected by the attacker's lockout.
+	if ok, locked := auth.check(phone, "secret", "secret"); !ok || locked {
+		t.Fatal("legitimate client locked out by another device")
+	}
+	// Phone failures don't extend/reset attacker's lockout, and a
+	// success clears only that client's failures.
+	for i := 0; i < 9; i++ {
+		auth.check(phone, "secret", "wrong")
+	}
+	if ok, _ := auth.check(phone, "secret", "secret"); !ok {
+		t.Fatal("phone success after 9 failures should pass and reset")
+	}
+	for i := 0; i < 9; i++ {
+		if _, locked := auth.check(phone, "secret", "wrong"); locked {
+			t.Fatal("phone locked early: success did not clear failures")
+		}
+	}
+	// Lockout expiry.
+	now = now.Add(6 * time.Minute)
+	if ok, locked := auth.check(attacker, "secret", "secret"); !ok || locked {
+		t.Fatal("attacker lockout should expire after 5 minutes")
+	}
+}
+
+func TestLanAuthBoundedAndPrunes(t *testing.T) {
+	now := time.Now()
+	auth := &lanAuth{clients: map[string]*lanClientState{}, now: func() time.Time { return now }}
+	for i := 0; i < lanMaxClients+500; i++ {
+		auth.check("10.0."+strconv.Itoa(i/256)+"."+strconv.Itoa(i%256), "secret", "wrong")
+	}
+	if len(auth.clients) > lanMaxClients {
+		t.Fatalf("client map unbounded: %d entries", len(auth.clients))
+	}
+	now = now.Add(time.Hour)
+	auth.check("192.168.1.80", "secret", "secret")
+	if len(auth.clients) != 1 {
+		t.Fatalf("stale entries not pruned: %d remain", len(auth.clients))
+	}
+}
+
+func TestLanAuthConcurrent(t *testing.T) {
+	auth := newLanAuth()
+	done := make(chan struct{})
+	for g := 0; g < 8; g++ {
+		go func(g int) {
+			defer func() { done <- struct{}{} }()
+			client := "192.168.1." + strconv.Itoa(g)
+			for i := 0; i < 50; i++ {
+				auth.check(client, "secret", "wrong")
+				auth.check(client, "secret", "secret")
+			}
+		}(g)
+	}
+	for g := 0; g < 8; g++ {
+		<-done
+	}
+}
+
+func TestClientKeyIgnoresForwardedHeaders(t *testing.T) {
+	req := httptest.NewRequest("GET", "/api/lan/maccamera/status", nil)
+	req.RemoteAddr = "192.168.1.66:54321"
+	req.Header.Set("X-Forwarded-For", "192.168.1.80")
+	req.Header.Set("X-Real-IP", "192.168.1.80")
+	if got := clientKey(req); got != "192.168.1.66" {
+		t.Fatalf("clientKey = %q, want TCP peer IP (headers must not spoof)", got)
 	}
 }

@@ -9,6 +9,7 @@
 package app
 
 import (
+	"crypto/tls"
 	"cyberman-command-center/internal/apiclient"
 	"cyberman-command-center/internal/camera"
 	"cyberman-command-center/internal/clipboard"
@@ -18,6 +19,7 @@ import (
 	"cyberman-command-center/internal/system"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -26,26 +28,29 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 type server struct {
-	settings  *config.Store
-	clips     *clipboard.Store
-	macCam    *camera.Camera
-	lyrics    *music.LyricsClient
-	artwork   *music.ArtworkClient
-	alertsDir string    // snapshots dir override (tests); "" = ~/.cyberman-command-center/snapshots
-	videoRun  osaRunner // osascript runner override (tests); nil = real osascript
-	videoGOOS string    // GOOS override (tests); "" = runtime.GOOS
+	settings       *config.Store
+	clips          *clipboard.Store
+	macCam         *camera.Camera
+	lyrics         *music.LyricsClient
+	artwork        *music.ArtworkClient
+	alertsDir      string    // snapshots dir override (tests); "" = ~/.cyberman-command-center/snapshots
+	videoRun       osaRunner // osascript runner override (tests); nil = real osascript
+	videoGOOS      string    // GOOS override (tests); "" = runtime.GOOS
+	videoPollSleep func()    // poll delay override (tests); nil = 100ms
+	lanFingerprint string    // SHA-256 pin of the LAN TLS cert ("" until Run loads it)
 }
 
 func (s *server) phoneClient() *apiclient.Client {
 	st := s.settings.Get()
-	return apiclient.New(st.PhoneHost, st.PhonePort, st.PhoneToken)
+	return apiclient.NewPinned(st.PhoneHost, st.PhonePort, st.PhoneToken, st.PhoneTLSFingerprint)
 }
 func (s *server) macClient() *apiclient.Client {
 	st := s.settings.Get()
-	return apiclient.New(st.MacHost, st.MacPort, st.MacToken)
+	return apiclient.NewPinned(st.MacHost, st.MacPort, st.MacToken, st.MacTLSFingerprint)
 }
 
 // macClients: configured host first, then this Mac's LAN IPv4s.
@@ -76,7 +81,7 @@ func (s *server) macClients() []*apiclient.Client {
 	var out []*apiclient.Client
 	for _, h := range hosts {
 		if h != "" {
-			out = append(out, apiclient.New(h, st.MacPort, st.MacToken))
+			out = append(out, apiclient.NewPinned(h, st.MacPort, st.MacToken, st.MacTLSFingerprint))
 		}
 	}
 	return out
@@ -103,6 +108,31 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// noRedirect stops LAN HTTP clients following redirects (a
+// redirect could bounce a request to a different host).
+func noRedirect(_ *http.Request, _ []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+// jsonEOF reports whether dec has no trailing JSON value.
+func jsonEOF(dec *json.Decoder) bool {
+	var extra any
+	return dec.Decode(&extra) == io.EOF
+}
+
+// decodeStrictJSON reads one JSON object with a size cap, unknown
+// fields rejected, and no trailing data. Returns false (after
+// writing a 400) on any failure.
+func decodeStrictJSON(w http.ResponseWriter, r *http.Request, limit int64, dst any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil || !jsonEOF(dec) {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "bad JSON"})
+		return false
+	}
+	return true
+}
+
 func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.settings.Get()
 	phone := apiclient.Section{Connected: false, Reason: "phone IP not set — add it in Settings (enable the API in CybermanWatch, Command Center card)"}
@@ -123,7 +153,7 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 			mac = apiclient.Section{Connected: false, Reason: apiclient.FriendlyErr(err)}
 		}
 	}
-	writeJSON(w, 200, map[string]any{"phone": phone, "mac": mac, "lights": lights, "settings": st.PublicView(), "macCamera": s.macCam.Status(), "system": system.Collect(), "server": s.serverSection()})
+	writeJSON(w, 200, map[string]any{"phone": phone, "mac": mac, "lights": lights, "settings": st.PublicView(), "lanTlsFingerprint": s.lanFingerprint, "macCamera": s.macCam.Status(), "system": system.Collect(), "server": s.serverSection()})
 }
 
 // Allowlisted phone-API proxy: Command Center can drive every spec'd
@@ -163,7 +193,10 @@ func (s *server) handlePhoneAction(w http.ResponseWriter, r *http.Request) {
 		Path string         `json:"path"`
 		Body map[string]any `json:"body"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !phonePathAllowed(req.Path) {
+	if !decodeStrictJSON(w, r, 1<<20, &req) {
+		return
+	}
+	if !phonePathAllowed(req.Path) {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "path not allowed"})
 		return
 	}
@@ -214,8 +247,7 @@ func (s *server) handleMacClipboard(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Text string `json:"text"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "bad JSON"})
+	if !decodeStrictJSON(w, r, 64<<10, &req) {
 		return
 	}
 	data, err := s.macDo("POST", "/api/clipboard", map[string]any{"text": req.Text})
@@ -233,8 +265,7 @@ func (s *server) handleMacClipboard(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	var in config.Settings
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "bad JSON"})
+	if !decodeStrictJSON(w, r, 64<<10, &in) {
 		return
 	}
 	if err := s.settings.Update(in); err != nil {
@@ -263,7 +294,11 @@ func Run() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	s := &server{settings: settings, clips: clipboard.Load(filepath.Join(dir, "clips.json")), macCam: camera.New(), lyrics: music.NewLyricsClient(), artwork: music.NewArtworkClient()}
+	clips, err := clipboard.Load(filepath.Join(dir, "clips.json"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	s := &server{settings: settings, clips: clips, macCam: camera.New(), lyrics: music.NewLyricsClient(), artwork: music.NewArtworkClient()}
 	s.macCam.Notify = s.notifyPhone
 	s.macCam.SaveSnapshot = camera.SaveSnapshotLocal
 	s.macCam.Upload = s.uploadToServer
@@ -302,29 +337,48 @@ func Run() {
 	mux.HandleFunc("/api/ui/lyrics", security.MethodOnly(http.MethodGet, s.handleLyrics))
 	mux.HandleFunc("/api/ui/artwork", security.MethodOnly(http.MethodGet, s.handleArtwork))
 
-	// v1.8.2: LAN Mac-camera endpoint for the Android dashboard
-	// (camera routes only, Mac-token auth — see lan.go).
-	go func() {
-		// Explicit tcp4 0.0.0.0 (+ tcp6 best-effort): a plain
-		// ":8772" bind showed as IPv6-only on Joseph's Mac and
-		// his phone (IPv4) couldn't reach it.
-		listeners, err := listenLanCamera(lanCameraPort)
-		if err != nil {
-			fmt.Println("LAN camera endpoint unavailable:", err)
-			return
+	// LAN Mac-camera endpoint for the Android dashboard (camera
+	// routes only, Mac-token auth — see lan.go). TLS only, pinned
+	// by fingerprint (lan_tls.go); no plaintext fallback.
+	identity, err := loadOrCreateLanTLS(dir)
+	if err != nil {
+		// Fail safely: no LAN endpoint rather than a plaintext one.
+		fmt.Println("LAN camera endpoint unavailable (TLS setup failed):", err)
+	} else {
+		s.lanFingerprint = identity.fingerprint
+		if identity.rotated {
+			fmt.Println("LAN TLS certificate generated/rotated — " +
+				"re-pin this fingerprint in CybermanWatch:")
 		}
-		lanHandler := s.lanMux()
-		for _, ln := range listeners {
-			fmt.Println("Cyberman LAN camera endpoint:",
-				ln.Addr().String(),
-				"(Mac-token auth, never port-forward)")
-			go func(ln net.Listener) {
-				if err := http.Serve(ln, lanHandler); err != nil {
-					fmt.Println("LAN camera endpoint stopped:", err)
-				}
-			}(ln)
-		}
-	}()
+		fmt.Println("LAN TLS fingerprint (pin in CybermanWatch):",
+			formatFingerprint(identity.fingerprint))
+		go func() {
+			listeners, err := listenLanCamera(lanCameraPort)
+			if err != nil {
+				fmt.Println("LAN camera endpoint unavailable:", err)
+				return
+			}
+			lanServer := &http.Server{
+				Handler:           s.lanMux(),
+				TLSConfig:         identity.serverConfig(),
+				ReadHeaderTimeout: 10 * time.Second,
+				ReadTimeout:       30 * time.Second,
+				WriteTimeout:      60 * time.Second,
+				IdleTimeout:       120 * time.Second,
+			}
+			for _, ln := range listeners {
+				fmt.Println("Cyberman LAN camera endpoint (TLS):",
+					ln.Addr().String(),
+					"(Mac-token auth, never port-forward)")
+				go func(ln net.Listener) {
+					tlsLn := tls.NewListener(ln, identity.serverConfig())
+					if err := lanServer.Serve(tlsLn); err != nil {
+						fmt.Println("LAN camera endpoint stopped:", err)
+					}
+				}(ln)
+			}
+		}()
+	}
 
 	port := settings.Get().UIPort
 	addr := fmt.Sprintf("127.0.0.1:%d", port) // localhost only, never LAN
@@ -333,5 +387,10 @@ func Run() {
 	if runtime.GOOS == "darwin" && os.Getenv("CCC_NO_OPEN") == "" {
 		_ = exec.Command("open", url).Start()
 	}
-	log.Fatal(http.ListenAndServe(addr, security.LocalOnly(mux)))
+	uiServer := &http.Server{
+		Addr: addr, Handler: security.LocalOnly(mux),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	log.Fatal(uiServer.ListenAndServe())
 }

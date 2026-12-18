@@ -51,7 +51,7 @@ func (s *server) serverGetJSON(p string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	client := &http.Client{Timeout: 4 * time.Second}
+	client := &http.Client{Timeout: 4 * time.Second, CheckRedirect: noRedirect}
 	resp, err := client.Get(base + p)
 	if err != nil {
 		return nil, fmt.Errorf("%s", serverOfflineMsg)
@@ -133,7 +133,7 @@ func (s *server) handleServerDownload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect}
 	resp, err := client.Get(base + "/files/" + url.PathEscape(name))
 	if err != nil {
 		writeJSON(w, 502, map[string]any{"ok": false, "error": serverOfflineMsg})
@@ -204,7 +204,7 @@ func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = part.Write(content)
 	_ = mw.Close()
-	client := &http.Client{Timeout: 60 * time.Second}
+	client := &http.Client{Timeout: 60 * time.Second, CheckRedirect: noRedirect}
 	req, err := http.NewRequest(http.MethodPost, base+"/files/upload", &body)
 	if err != nil {
 		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
