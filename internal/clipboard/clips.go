@@ -3,6 +3,7 @@ package clipboard
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,10 +35,10 @@ func Load(path string) *Store {
 	return cs
 }
 
-func (cs *Store) Add(text, source string) {
+func (cs *Store) Add(text, source string) error {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return
+		return nil
 	}
 	if len([]rune(text)) > 4000 {
 		text = string([]rune(text)[:4000])
@@ -45,13 +46,13 @@ func (cs *Store) Add(text, source string) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	if len(cs.entries) > 0 && cs.entries[0].Text == text {
-		return // dedupe consecutive
+		return nil // dedupe consecutive
 	}
 	cs.entries = append([]Entry{{Text: text, Source: source, At: time.Now().UnixMilli()}}, cs.entries...)
 	if len(cs.entries) > MaxClips {
 		cs.entries = cs.entries[:MaxClips]
 	}
-	cs.saveLocked()
+	return cs.saveLocked()
 }
 
 func (cs *Store) List(query string, limit int) []Entry {
@@ -70,15 +71,28 @@ func (cs *Store) List(query string, limit int) []Entry {
 	return out
 }
 
-func (cs *Store) Clear() {
+func (cs *Store) Clear() error {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	cs.entries = nil
-	cs.saveLocked()
+	return cs.saveLocked()
 }
 
-func (cs *Store) saveLocked() {
-	_ = os.MkdirAll(filepath.Dir(cs.path), 0o700)
-	data, _ := json.Marshal(cs.entries)
-	_ = os.WriteFile(cs.path, data, 0o600)
+func (cs *Store) saveLocked() error {
+	dir := filepath.Dir(cs.path)
+	if err := os.MkdirAll(dir, 0o700); err != nil { return fmt.Errorf("create clipboard directory: %w", err) }
+	if err := os.Chmod(dir, 0o700); err != nil { return fmt.Errorf("secure clipboard directory: %w", err) }
+	data, err := json.Marshal(cs.entries)
+	if err != nil { return fmt.Errorf("encode clipboard history: %w", err) }
+	tmp, err := os.CreateTemp(dir, ".clips-*.tmp")
+	if err != nil { return fmt.Errorf("create clipboard temp file: %w", err) }
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0o600); err != nil { _ = tmp.Close(); return fmt.Errorf("secure clipboard temp file: %w", err) }
+	if _, err := tmp.Write(data); err != nil { _ = tmp.Close(); return fmt.Errorf("write clipboard history: %w", err) }
+	if err := tmp.Sync(); err != nil { _ = tmp.Close(); return fmt.Errorf("sync clipboard history: %w", err) }
+	if err := tmp.Close(); err != nil { return fmt.Errorf("close clipboard history: %w", err) }
+	if err := os.Rename(tmpName, cs.path); err != nil { return fmt.Errorf("replace clipboard history: %w", err) }
+	if err := os.Chmod(cs.path, 0o600); err != nil { return fmt.Errorf("secure clipboard history: %w", err) }
+	return nil
 }
