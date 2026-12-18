@@ -49,6 +49,7 @@ func (s *server) uploadToServer(name string, data []byte) error {
 		return err
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
+	s.addServerAuth(req)
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

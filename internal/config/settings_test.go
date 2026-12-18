@@ -154,3 +154,64 @@ func TestSensitivitySetterTransactional(t *testing.T) {
 		t.Fatal("failed setter changed memory")
 	}
 }
+
+// serverToken (CybermanServer v5 auth) follows the same rules as
+// phone/mac tokens: validated, omitted-preserved on Update, and
+// PublicView exposes only serverTokenSet, never the value.
+func TestServerTokenSetting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	st, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Get().ServerToken != "" || st.Get().PublicView()["serverTokenSet"] != false {
+		t.Fatal("serverToken should start unset")
+	}
+	if err := st.Update(Settings{ServerToken: "server-secret-token"}); err != nil {
+		t.Fatal(err)
+	}
+	// Omitted (blank) token is preserved, like phone/mac tokens.
+	if err := st.Update(Settings{ServerHost: "192.168.1.82"}); err != nil {
+		t.Fatal(err)
+	}
+	if st.Get().ServerToken != "server-secret-token" {
+		t.Fatal("omitted serverToken was cleared")
+	}
+	view := st.Get().PublicView()
+	if view["serverTokenSet"] != true {
+		t.Fatalf("serverTokenSet = %v, want true", view["serverTokenSet"])
+	}
+	for k, v := range view {
+		if s, ok := v.(string); ok && strings.Contains(s, "server-secret-token") {
+			t.Fatalf("PublicView leaks serverToken in %s", k)
+		}
+	}
+	// Persisted under the serverToken key and reloaded.
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"serverToken": "server-secret-token"`) {
+		t.Fatalf("config.json missing serverToken key: %s", data)
+	}
+	st2, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st2.Get().ServerToken != "server-secret-token" {
+		t.Fatal("serverToken not reloaded from config")
+	}
+	// Same validation as other tokens; rejection changes nothing.
+	for _, bad := range []Settings{
+		{ServerToken: "has space"},
+		{ServerToken: "tab\ttoken"},
+		{ServerToken: strings.Repeat("x", 1025)},
+	} {
+		if err := st.Update(bad); err == nil {
+			t.Fatalf("bad serverToken %q accepted", bad.ServerToken)
+		}
+	}
+	if st.Get().ServerToken != "server-secret-token" {
+		t.Fatal("rejected serverToken update mutated settings")
+	}
+}

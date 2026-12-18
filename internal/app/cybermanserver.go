@@ -46,6 +46,18 @@ func (s *server) serverBase() (string, error) {
 	return fmt.Sprintf("%s://%s:%d", scheme, host, port), nil
 }
 
+// addServerAuth attaches the CybermanServer bearer token
+// (settings serverToken, CybermanServer v5 auth) when one is
+// configured. Empty token = legacy pre-v5 server, no header —
+// behavior unchanged. The token is never logged. Every
+// CybermanServer request must go through this (status/files
+// JSON, file download, uploads, alert-file proxy).
+func (s *server) addServerAuth(req *http.Request) {
+	if tok := s.settings.Get().ServerToken; tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+}
+
 // serverGetJSON fetches one of the two allowlisted JSON endpoints.
 func (s *server) serverGetJSON(p string) (map[string]any, error) {
 	if p != "/api/status" && p != "/api/files" {
@@ -56,12 +68,20 @@ func (s *server) serverGetJSON(p string) (map[string]any, error) {
 		return nil, err
 	}
 	client := apiclient.PinnedHTTPClient(4*time.Second, s.settings.Get().ServerTLSFingerprint)
-	resp, err := client.Get(base + p)
+	req, err := http.NewRequest(http.MethodGet, base+p, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%s", serverOfflineMsg)
+	}
+	s.addServerAuth(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%s", serverOfflineMsg)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return nil, fmt.Errorf("CybermanServer returned %d for %s — check serverToken in config", resp.StatusCode, p)
+		}
 		return nil, fmt.Errorf("CybermanServer returned %d for %s", resp.StatusCode, p)
 	}
 	var data map[string]any
@@ -138,7 +158,13 @@ func (s *server) handleServerDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	client := apiclient.PinnedHTTPClient(30*time.Second, s.settings.Get().ServerTLSFingerprint)
-	resp, err := client.Get(base + "/files/" + url.PathEscape(name))
+	req, err := http.NewRequest(http.MethodGet, base+"/files/"+url.PathEscape(name), nil)
+	if err != nil {
+		writeJSON(w, 502, map[string]any{"ok": false, "error": serverOfflineMsg})
+		return
+	}
+	s.addServerAuth(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		writeJSON(w, 502, map[string]any{"ok": false, "error": serverOfflineMsg})
 		return
@@ -215,6 +241,7 @@ func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
+	s.addServerAuth(req)
 	resp, err := client.Do(req)
 	if err != nil {
 		writeJSON(w, 200, map[string]any{"ok": false, "error": serverOfflineMsg})
