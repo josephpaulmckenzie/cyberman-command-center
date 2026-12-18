@@ -69,7 +69,7 @@ func TestClientDoesNotFollowRedirectsWithToken(t *testing.T) {
 		http.Redirect(w, r, target.URL+"/api/status", http.StatusFound)
 	}))
 	defer redir.Close()
-	c := NewBase(redir.URL, "secret", 5*time.Second)
+	c := NewBase(redir.URL, "secret", 5*time.Second, "")
 	if _, err := c.Get("/api/status"); err == nil {
 		t.Fatal("redirect response should surface as an error, not be followed")
 	}
@@ -82,5 +82,33 @@ func TestClientRejectsBadPath(t *testing.T) {
 	c := New("127.0.0.1", 1, "tok")
 	if _, err := c.Get("http://evil.example/x"); err == nil {
 		t.Fatal("absolute URL path must be rejected")
+	}
+}
+
+func TestPinnedTimeoutHonorsPinAndTimeout(t *testing.T) {
+	slow := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		fmt.Fprint(w, `{"ok":true}`)
+	}))
+	defer slow.Close()
+	host, port := hostPortOf(t, slow.URL)
+	sum := sha256.Sum256(slow.Certificate().Raw)
+	fp := hex.EncodeToString(sum[:])
+
+	if _, err := NewPinnedTimeout(host, port, "tok", fp, 5*time.Second).Get("/api/notify"); err != nil {
+		t.Fatalf("correct pin + generous timeout failed: %v", err)
+	}
+	if _, err := NewPinnedTimeout(host, port, "tok", strings.Repeat("00", 32), 5*time.Second).Get("/api/notify"); err == nil {
+		t.Fatal("wrong pin must fail")
+	}
+	start := time.Now()
+	if _, err := NewPinnedTimeout(host, port, "tok", fp, 50*time.Millisecond).Get("/api/notify"); err == nil {
+		t.Fatal("short timeout must fail against slow server")
+	}
+	if elapsed := time.Since(start); elapsed > 290*time.Millisecond {
+		t.Fatalf("timeout not honored: took %v", elapsed)
+	}
+	if TransportSecurity(fp) != "https-pinned" || TransportSecurity("") != "http-legacy" {
+		t.Fatal("TransportSecurity labels wrong")
 	}
 }

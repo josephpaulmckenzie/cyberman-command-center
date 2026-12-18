@@ -43,6 +43,9 @@ type Settings struct {
 	// offer TLS yet); the LAN camera listener is always TLS.
 	PhoneTLSFingerprint string `json:"phoneTlsFingerprint,omitempty"`
 	MacTLSFingerprint   string `json:"macTlsFingerprint,omitempty"`
+	// Same, for CybermanServer (iPhone). Empty = legacy HTTP;
+	// CybermanServer does not offer TLS yet (see README).
+	ServerTLSFingerprint string `json:"serverTlsFingerprint,omitempty"`
 }
 
 func defaultSettings() Settings {
@@ -195,6 +198,9 @@ func (st *Store) Update(in Settings) error {
 	if strings.TrimSpace(in.MacTLSFingerprint) != "" {
 		cand.MacTLSFingerprint = NormalizeFingerprint(in.MacTLSFingerprint)
 	}
+	if strings.TrimSpace(in.ServerTLSFingerprint) != "" {
+		cand.ServerTLSFingerprint = NormalizeFingerprint(in.ServerTLSFingerprint)
+	}
 	cand = cand.withDefaults()
 	if err := cand.validate(); err != nil {
 		return err
@@ -310,6 +316,7 @@ func (s Settings) validate() error {
 	for _, f := range []struct{ name, fp string }{
 		{"phoneTlsFingerprint", s.PhoneTLSFingerprint},
 		{"macTlsFingerprint", s.MacTLSFingerprint},
+		{"serverTlsFingerprint", s.ServerTLSFingerprint},
 	} {
 		if f.fp != "" && !ValidFingerprint(f.fp) {
 			return fmt.Errorf("%s must be a SHA-256 fingerprint (64 hex characters)", f.name)
@@ -384,6 +391,7 @@ func (s Settings) PublicView() map[string]any {
 		"macCameraCaptureMode": s.MacCameraCaptureMode,
 		"phoneTlsFingerprint":  s.PhoneTLSFingerprint,
 		"macTlsFingerprint":    s.MacTLSFingerprint,
+		"serverTlsFingerprint": s.ServerTLSFingerprint,
 	}
 }
 

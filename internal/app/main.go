@@ -153,7 +153,7 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 			mac = apiclient.Section{Connected: false, Reason: apiclient.FriendlyErr(err)}
 		}
 	}
-	writeJSON(w, 200, map[string]any{"phone": phone, "mac": mac, "lights": lights, "settings": st.PublicView(), "lanTlsFingerprint": s.lanFingerprint, "macCamera": s.macCam.Status(), "system": system.Collect(), "server": s.serverSection()})
+	writeJSON(w, 200, map[string]any{"phone": phone, "mac": mac, "lights": lights, "settings": st.PublicView(), "lanTlsFingerprint": s.lanFingerprint, "transportSecurity": map[string]string{"phone": apiclient.TransportSecurity(st.PhoneTLSFingerprint), "mac": apiclient.TransportSecurity(st.MacTLSFingerprint), "server": apiclient.TransportSecurity(st.ServerTLSFingerprint), "lanCamera": "https-pinned"}, "macCamera": s.macCam.Status(), "system": system.Collect(), "server": s.serverSection()})
 }
 
 // Allowlisted phone-API proxy: Command Center can drive every spec'd

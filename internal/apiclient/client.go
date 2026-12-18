@@ -77,7 +77,14 @@ func New(host string, port int, token string) *Client {
 // fingerprint is configured there is NO plaintext fallback: a
 // wrong/absent cert fails the request.
 func NewPinned(host string, port int, token, fingerprint string) *Client {
-	c := New(host, port, token)
+	return NewPinnedTimeout(host, port, token, fingerprint, 25*time.Second)
+}
+
+// NewPinnedTimeout is NewPinned with a caller-chosen HTTP timeout.
+// A configured fingerprint always means HTTPS + pin check; a TLS
+// failure is returned as an error, never retried over HTTP.
+func NewPinnedTimeout(host string, port int, token, fingerprint string, timeout time.Duration) *Client {
+	c := &Client{base: "http://" + hostPort(host, port), token: token, hc: httpClient(timeout)}
 	if strings.TrimSpace(fingerprint) != "" {
 		c.base = "https://" + hostPort(host, port)
 		c.hc.Transport = pinnedTransport(fingerprint)
@@ -85,17 +92,35 @@ func NewPinned(host string, port int, token, fingerprint string) *Client {
 	return c
 }
 
-// NewTimeout is New with a caller-chosen HTTP timeout.
-func NewTimeout(host string, port int, token string, timeout time.Duration) *Client {
-	c := New(host, port, token)
-	c.hc = httpClient(timeout)
+// PinnedHTTPClient returns an http.Client with the given timeout,
+// no redirect following, and — when fingerprint is non-empty —
+// TLS transport pinned to that SHA-256 certificate fingerprint.
+// Callers must use an https:// URL when a fingerprint is set;
+// there is no plaintext fallback.
+func PinnedHTTPClient(timeout time.Duration, fingerprint string) *http.Client {
+	c := httpClient(timeout)
+	if strings.TrimSpace(fingerprint) != "" {
+		c.Transport = pinnedTransport(fingerprint)
+	}
 	return c
 }
 
-// NewBase builds a client for an already-formed base URL with a
-// caller-chosen timeout (alert listing uses a short one).
-func NewBase(base, token string, timeout time.Duration) *Client {
-	return &Client{base: strings.TrimSuffix(base, "/"), token: token, hc: httpClient(timeout)}
+// TransportSecurity names the wire security a fingerprint setting
+// implies, for diagnostics: configured = pinned HTTPS, empty =
+// legacy plain HTTP (peer offers no TLS yet).
+func TransportSecurity(fingerprint string) string {
+	if strings.TrimSpace(fingerprint) != "" {
+		return "https-pinned"
+	}
+	return "http-legacy"
+}
+
+// NewBase builds a client for an already-formed base URL. When a
+// fingerprint is given the base MUST be https:// and the cert is
+// pinned; production phone/agent paths should prefer
+// NewPinnedTimeout so scheme and pin cannot drift apart.
+func NewBase(base, token string, timeout time.Duration, fingerprint string) *Client {
+	return &Client{base: strings.TrimSuffix(base, "/"), token: token, hc: PinnedHTTPClient(timeout, fingerprint)}
 }
 
 func (c *Client) Do(method, path string, body any) (map[string]any, error) {

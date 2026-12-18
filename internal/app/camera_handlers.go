@@ -34,12 +34,16 @@ func (s *server) uploadToServer(name string, data []byte) error {
 		return err
 	}
 	_ = mw.Close()
-	url := fmt.Sprintf("http://%s:%d/files/upload", st.ServerHost, st.ServerPort)
+	scheme := "http"
+	if strings.TrimSpace(st.ServerTLSFingerprint) != "" {
+		scheme = "https"
+	}
+	url := fmt.Sprintf("%s://%s:%d/files/upload", scheme, st.ServerHost, st.ServerPort)
 	timeout := 15 * time.Second
 	if strings.HasSuffix(strings.ToLower(name), ".mp4") || len(data) > 1<<20 {
 		timeout = 60 * time.Second
 	}
-	client := &http.Client{Timeout: timeout, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
+	client := apiclient.PinnedHTTPClient(timeout, st.ServerTLSFingerprint)
 	req, err := http.NewRequest(http.MethodPost, url, &body)
 	if err != nil {
 		return err
@@ -64,7 +68,7 @@ func (s *server) notifyPhone(text string, jpegBytes []byte) error {
 	if strings.TrimSpace(st.PhoneHost) == "" || st.PhoneToken == "" {
 		return fmt.Errorf("phone IP/token not set in Settings")
 	}
-	client := apiclient.NewTimeout(st.PhoneHost, st.PhonePort, st.PhoneToken, 20*time.Second)
+	client := apiclient.NewPinnedTimeout(st.PhoneHost, st.PhonePort, st.PhoneToken, st.PhoneTLSFingerprint, 20*time.Second)
 	_, err := client.Post("/api/notify", map[string]any{
 		"text":        text,
 		"caption":     text,
