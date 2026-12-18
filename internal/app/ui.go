@@ -584,7 +584,7 @@ function toggleLog(){const w=$('logWrap');w.style.display=w.style.display==='non
 async function j(u,o){const r=await fetch(u,o);return r.json()}
 function details(data){return '<details><summary>Details</summary><pre>'+esc(JSON.stringify(data,null,1))+'</pre></details>'}
 function prettyMacBattery(raw){const pct=raw.match(/(\d+)%/);if(!pct)return raw;let out=pct[1]+'%';if(/charging/i.test(raw)&&!/discharging/i.test(raw))out+=' · charging';else if(/discharging/i.test(raw))out+=' · on battery';else if(/charged/i.test(raw))out+=' · charged';const rem=raw.match(/(\d+:\d+) remaining/);if(rem&&rem[1]!=='0:00')out+=' · '+rem[1]+' left';return out}
-function safePercent(v){const n=Number(v);return Number.isFinite(n)&&n>=0&&n<=100?Math.round(n):null}
+function safePercent(v){if(v==null||v==='')return null;const n=Number(v);return Number.isFinite(n)&&n>=0&&n<=100?Math.round(n):null}
 function safeImageBase64(v){return typeof v==='string'&&v.length<=8*1024*1024&&/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(v)?v:''}
 function safeArtworkURL(v){try{const u=new URL(v);return u.protocol==='https:'?u.href:''}catch(_){return ''}}
 function kv(rows){return rows.filter(r=>r[1]!==''&&r[1]!=null).map(r=>'<b>'+esc(r[0])+'</b><span>'+(r[2]?r[1]:esc(r[1]))+'</span>').join('')}
@@ -1073,7 +1073,7 @@ async function pollNowPlaying(){
  $('npArtist').textContent=np.artist||'—';
  $('npAlbum').textContent=[np.album,np.app].filter(Boolean).join(' · ');
  $('npPlayIcon').innerHTML='<path d="'+(np.playing?PAUSE_PATH:PLAY_PATH)+'"/>';
- const art=safeImageBase64(np.artBase64);if(art){const img=document.createElement('img');img.alt='Album art';img.src='data:image/jpeg;base64,'+art;$('npArt').replaceChildren(img)}else{$('npArt').replaceChildren()}
+ const art=safeImageBase64(np.artBase64);if(art){const img=document.createElement('img');img.alt='Album art';img.src='data:image/jpeg;base64,'+art;$('npArt').replaceChildren(img)}else{$('npArt').innerHTML=ART_PLACEHOLDER}
  if(np.volumePercent!=null&&document.activeElement!==$('npVol')){$('npVol').value=np.volumePercent;$('npVolPct').textContent=np.volumePercent+'%'}
  const key=(np.title||'')+'|'+(np.artist||'');
  if(key!==npTrackKey){const had=npTrackKey!=='';npTrackKey=key;if(had&&np.title)addActivity('music','Now playing: '+(np.artist?np.artist+' — ':'')+np.title);fetchLyrics();if(!np.artBase64)fetchArtwork(key)}
