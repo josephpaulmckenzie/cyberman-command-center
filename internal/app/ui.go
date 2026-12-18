@@ -584,7 +584,10 @@ function toggleLog(){const w=$('logWrap');w.style.display=w.style.display==='non
 async function j(u,o){const r=await fetch(u,o);return r.json()}
 function details(data){return '<details><summary>Details</summary><pre>'+esc(JSON.stringify(data,null,1))+'</pre></details>'}
 function prettyMacBattery(raw){const pct=raw.match(/(\d+)%/);if(!pct)return raw;let out=pct[1]+'%';if(/charging/i.test(raw)&&!/discharging/i.test(raw))out+=' · charging';else if(/discharging/i.test(raw))out+=' · on battery';else if(/charged/i.test(raw))out+=' · charged';const rem=raw.match(/(\d+:\d+) remaining/);if(rem&&rem[1]!=='0:00')out+=' · '+rem[1]+' left';return out}
-function safePercent(v){const n=Number(v);return Number.isFinite(n)&&n>=0&&n<=100?Math.round(n):null}\nfunction safeImageBase64(v){return typeof v==='string'&&v.length<=8*1024*1024&&/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(v)?v:''}\nfunction kv(rows){return rows.filter(r=>r[1]!==''&&r[1]!=null).map(r=>'<b>'+esc(r[0])+'</b><span>'+(r[2]?r[1]:esc(r[1]))+'</span>').join('')}
+function safePercent(v){const n=Number(v);return Number.isFinite(n)&&n>=0&&n<=100?Math.round(n):null}
+function safeImageBase64(v){return typeof v==='string'&&v.length<=8*1024*1024&&/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(v)?v:''}
+function safeArtworkURL(v){try{const u=new URL(v);return u.protocol==='https:'?u.href:''}catch(_){return ''}}
+function kv(rows){return rows.filter(r=>r[1]!==''&&r[1]!=null).map(r=>'<b>'+esc(r[0])+'</b><span>'+(r[2]?r[1]:esc(r[1]))+'</span>').join('')}
 function goCard(id){const el=$(id);if(el)el.scrollIntoView({behavior:'smooth',block:'start'})}
 /* clock */
 function tickClock(){const d=new Date();const days=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];const mon=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];let h=d.getHours();const ap=h>=12?'PM':'AM';h=h%12||12;$('clock').textContent=days[d.getDay()]+', '+mon[d.getMonth()]+' '+d.getDate()+', '+d.getFullYear()+'  '+h+':'+String(d.getMinutes()).padStart(2,'0')+' '+ap}
@@ -1089,7 +1092,7 @@ async function fetchArtwork(key){
  if(!np||!np.title||!np.artist)return;
  const q='title='+encodeURIComponent(np.title)+'&artist='+encodeURIComponent(np.artist)+'&album='+encodeURIComponent(np.album||'')+'&duration='+encodeURIComponent(np.durationMs?Math.round(np.durationMs/1000):0);
  try{const r=await j('/api/ui/artwork?'+q);
-  if(key===npTrackKey&&r.artwork&&r.artwork.found&&r.artwork.url)$('npArt').innerHTML='<img alt="Album art" src="'+r.artwork.url+'">';
+  if(key===npTrackKey&&r.artwork&&r.artwork.found){const url=safeArtworkURL(r.artwork.url);if(url){const img=document.createElement('img');img.alt='Album art';img.src=url;$('npArt').replaceChildren(img)}}
  }catch(e){/* placeholder stays */}
 }
 async function fetchLyrics(){
