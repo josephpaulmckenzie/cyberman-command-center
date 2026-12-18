@@ -125,6 +125,9 @@ func encodeClipFFmpeg(ffmpeg string, frames [][]byte, fps int, outPath string) e
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return err
+	}
 	tmp := filepath.Join(dir, "."+filepath.Base(outPath)+".tmp")
 	cmd := exec.Command(ffmpeg, clipEncodeArgs(fps, tmp)...)
 	var stdin bytes.Buffer

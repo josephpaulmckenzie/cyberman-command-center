@@ -225,6 +225,46 @@ bash scripts/build.sh        # go vet + tests + cross-compile darwin/amd64 into 
 Stdlib only — no dependencies to fetch.
 
 ## Security
-- UI binds 127.0.0.1 only. Config + clip history files are `0600`.
-- Tokens are never logged or sent back to the browser.
-- Phone API (v1.9) is LAN + Bearer token: never port-forward it.
+- UI binds 127.0.0.1 only, with Host/Origin cross-site checks.
+- Config, clip history, and LAN TLS key/cert are `0600` in a `0700`
+  directory; existing files are tightened at startup, symlinks are
+  refused, and writes are atomic. Settings/clipboard updates are
+  transactional: memory changes only after the write succeeds.
+- Tokens are never logged or sent back to the browser (masked
+  set/unset only).
+- LAN rate limiting is per client IP (10 failures/min locks that
+  device out for 5 minutes); forwarded headers are ignored.
+
+### LAN camera TLS (:8772)
+The LAN endpoint is **TLS only** — there is no plaintext fallback,
+so the Mac pairing token never crosses the LAN in cleartext. On
+first run Command Center generates a self-signed ECDSA certificate
+(`~/.cyberman-command-center/lan-cert.pem` + `lan-key.pem`, both
+`0600`, valid ~2 years) and prints its SHA-256 fingerprint at
+startup; the fingerprint is also in `/api/ui/status`
+(`lanTlsFingerprint`). The phone must **pin** that fingerprint:
+accept exactly that certificate, reject anything else.
+
+Setup / migration (coordinated CybermanWatch change required):
+1. Update Command Center; note the fingerprint it prints.
+2. In CybermanWatch, switch the Mac-camera client to
+   `https://<mac>:8772`, store the fingerprint during pairing, and
+   verify the presented certificate's SHA-256 against it on every
+   connection (custom `X509TrustManager` / OkHttp
+   `CertificatePinner` with the SPKI or cert hash as appropriate).
+   A mismatch must fail closed with a clear error — never fall
+   back to HTTP or trust-all.
+3. Keep sending the same bearer token, now inside TLS.
+4. Old CybermanWatch builds speaking plain HTTP to :8772 will stop
+   working against this Command Center — update both together.
+
+Rotation: an expired/near-expiry/corrupt cert is regenerated at
+startup and the **new** fingerprint is printed; the phone rejects
+it until the new fingerprint is re-pinned in CybermanWatch.
+Deleting `lan-cert.pem` + `lan-key.pem` forces rotation manually.
+
+Mac -> phone/agent calls: settings `phoneTlsFingerprint` /
+`macTlsFingerprint` enable the same pinning in the other
+direction once the phone API / CybermanMac agent serve TLS; until
+then those two legacy endpoints remain plain HTTP on the LAN
+(never port-forward them).

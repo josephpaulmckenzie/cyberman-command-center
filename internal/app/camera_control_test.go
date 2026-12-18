@@ -7,12 +7,11 @@ import (
 	"testing"
 )
 
-
 func TestDecodeOnRequiresExplicitValidBoolean(t *testing.T) {
 	tests := []struct {
-		name string
-		body string
-		want bool
+		name    string
+		body    string
+		want    bool
 		wantErr bool
 	}{
 		{name: "on true", body: `{"on":true}`, want: true},
@@ -28,8 +27,12 @@ func TestDecodeOnRequiresExplicitValidBoolean(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := decodeOn(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tt.body)))
-			if (err != nil) != tt.wantErr { t.Fatalf("decodeOn error = %v, wantErr %v", err, tt.wantErr) }
-			if err == nil && got != tt.want { t.Fatalf("decodeOn = %v, want %v", got, tt.want) }
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("decodeOn error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err == nil && got != tt.want {
+				t.Fatalf("decodeOn = %v, want %v", got, tt.want)
+			}
 		})
 	}
 }
