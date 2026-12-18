@@ -86,7 +86,10 @@ func decodeOn(r *http.Request) (bool, error) {
 		On    *bool `json:"on"`
 		Armed *bool `json:"armed"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, maxCameraControlBody))
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxCameraControlBody+1))
+	if err != nil { return false, fmt.Errorf("read camera control body: %w", err) }
+	if len(raw) > maxCameraControlBody { return false, fmt.Errorf("camera control body too large") }
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	if err := dec.Decode(&req); err != nil {
 		return false, fmt.Errorf("invalid camera control JSON: %w", err)
 	}
@@ -114,10 +117,9 @@ func cameraControlValue(w http.ResponseWriter, r *http.Request) (bool, bool) {
 
 func (s *server) handleMacCameraArm(w http.ResponseWriter, r *http.Request) {
 	on, ok := cameraControlValue(w, r)
-	if !ok {
-		return
-	}
-	errText := s.macCam.SetArmed(on)	writeJSON(w, 200, map[string]any{
+	if !ok { return }
+	errText := s.macCam.SetArmed(on)
+	writeJSON(w, 200, map[string]any{
 		"ok": errText == "", "error": errText,
 		"macCamera": s.macCam.Status(),
 	})
@@ -197,10 +199,9 @@ func (s *server) handleMacCameraCaptureMode(w http.ResponseWriter, r *http.Reque
 
 func (s *server) handleMacCameraPreview(w http.ResponseWriter, r *http.Request) {
 	on, ok := cameraControlValue(w, r)
-	if !ok {
-		return
-	}
-	errText := s.macCam.SetPreview(on)	writeJSON(w, 200, map[string]any{
+	if !ok { return }
+	errText := s.macCam.SetPreview(on)
+	writeJSON(w, 200, map[string]any{
 		"ok": errText == "", "error": errText,
 		"macCamera": s.macCam.Status(),
 	})
@@ -227,10 +228,9 @@ func (s *server) handleMacCameraFrame(w http.ResponseWriter, r *http.Request) {
 // LAN preview handlers (v1.8.2): phone dashboard live view.
 func (s *server) handleLanMacCameraPreview(w http.ResponseWriter, r *http.Request) {
 	on, ok := cameraControlValue(w, r)
-	if !ok {
-		return
-	}
-	errText := s.macCam.SetLanPreview(on)	writeJSON(w, 200, map[string]any{
+	if !ok { return }
+	errText := s.macCam.SetLanPreview(on)
+	writeJSON(w, 200, map[string]any{
 		"ok": errText == "", "error": errText,
 		"macCamera": s.macCam.Status(),
 	})
