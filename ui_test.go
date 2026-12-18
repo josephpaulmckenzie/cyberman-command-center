@@ -134,8 +134,8 @@ func TestRenderUIStampsSingleVersionEverywhere(t *testing.T) {
 			t.Fatalf("rendered UI missing %q", want)
 		}
 	}
-	if ccVersion != "1.8.9" {
-		t.Fatalf("ccVersion = %q, want 1.8.9", ccVersion)
+	if ccVersion != "1.8.10" {
+		t.Fatalf("ccVersion = %q, want 1.8.10", ccVersion)
 	}
 	if !strings.Contains(artworkUA, "CybermanCommandCenter/"+ccVersion) {
 		t.Fatalf("artworkUA %q does not derive from ccVersion", artworkUA)
@@ -193,8 +193,8 @@ func TestCameraCardsNoExplanatoryTextLiveViewNaming(t *testing.T) {
 	if strings.Contains(cameras, `class="note"`) {
 		t.Fatal("camera cards still contain an explanatory .note paragraph")
 	}
-	if ccVersion != "1.8.9" {
-		t.Fatalf("ccVersion = %q, want 1.8.9", ccVersion)
+	if ccVersion != "1.8.10" {
+		t.Fatalf("ccVersion = %q, want 1.8.10", ccVersion)
 	}
 }
 
@@ -271,8 +271,8 @@ func TestCameraStatusOneLinerDetailsRealButtons(t *testing.T) {
 		idx(`onclick="macPreview(true)"`) < idx(`id="macRecentAlerts"`)) {
 		t.Fatal("Mac Live view button / Recent alerts strip placement wrong")
 	}
-	if ccVersion != "1.8.9" {
-		t.Fatalf("ccVersion = %q, want 1.8.9", ccVersion)
+	if ccVersion != "1.8.10" {
+		t.Fatalf("ccVersion = %q, want 1.8.10", ccVersion)
 	}
 }
 
@@ -298,8 +298,8 @@ func TestTextsReplyPerMessage(t *testing.T) {
 	if strings.Contains(uiHTML, "addActivity('text','Text sent to '") {
 		t.Fatal("activity log must not record recipient")
 	}
-	if ccVersion != "1.8.9" {
-		t.Fatalf("ccVersion = %q, want 1.8.9", ccVersion)
+	if ccVersion != "1.8.10" {
+		t.Fatalf("ccVersion = %q, want 1.8.10", ccVersion)
 	}
 }
 
@@ -324,8 +324,8 @@ func TestAlertLightboxPrevNext(t *testing.T) {
 			t.Fatalf("uiHTML missing %q", want)
 		}
 	}
-	if ccVersion != "1.8.9" {
-		t.Fatalf("ccVersion = %q, want 1.8.9", ccVersion)
+	if ccVersion != "1.8.10" {
+		t.Fatalf("ccVersion = %q, want 1.8.10", ccVersion)
 	}
 }
 
@@ -360,8 +360,8 @@ func TestSensitivitySegmentedControlsV187(t *testing.T) {
 			t.Fatalf("uiHTML missing %q", want)
 		}
 	}
-	if ccVersion != "1.8.9" {
-		t.Fatalf("ccVersion = %q, want 1.8.9", ccVersion)
+	if ccVersion != "1.8.10" {
+		t.Fatalf("ccVersion = %q, want 1.8.10", ccVersion)
 	}
 	// Segmented rows live inside the camera cards, before the
 	// Recent alerts strips.
