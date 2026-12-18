@@ -607,8 +607,12 @@ func (s *server) handleCameraAlertServer(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 502, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
+	var headers map[string]string
+	if tok := s.settings.Get().ServerToken; tok != "" {
+		headers = map[string]string{"Authorization": "Bearer " + tok}
+	}
 	proxyAlert(w, r, name, base+"/files/"+url.PathEscape(name),
-		nil, 60*time.Second, serverOfflineMsg, s.settings.Get().ServerTLSFingerprint)
+		headers, 60*time.Second, serverOfflineMsg, s.settings.Get().ServerTLSFingerprint)
 }
 
 // handleCameraAlertPhone: GET /api/camera/alert/phone?name= (UI).

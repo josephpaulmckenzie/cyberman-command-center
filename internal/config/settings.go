@@ -28,8 +28,12 @@ type Settings struct {
 	UIPort     int    `json:"uiPort"` // local web UI port
 	// v1.3 security cameras: CybermanServer snapshot upload target +
 	// which AVFoundation video device is the Mac webcam.
-	ServerHost      string `json:"serverHost"` // iPhone CybermanServer
-	ServerPort      int    `json:"serverPort"` // 8000
+	ServerHost string `json:"serverHost"` // iPhone CybermanServer
+	ServerPort int    `json:"serverPort"` // 8000
+	// Bearer token for CybermanServer v5 auth, sent as
+	// Authorization on every CybermanServer request. Empty =
+	// legacy pre-v5 server with no auth (header omitted).
+	ServerToken     string `json:"serverToken,omitempty"`
 	MacCameraDevice int    `json:"macCameraDevice"`
 	// v1.8.7 Mac camera motion sensitivity: low|medium|high.
 	MacCameraSensitivity string `json:"macCameraSensitivity"`
@@ -43,8 +47,8 @@ type Settings struct {
 	// offer TLS yet); the LAN camera listener is always TLS.
 	PhoneTLSFingerprint string `json:"phoneTlsFingerprint,omitempty"`
 	MacTLSFingerprint   string `json:"macTlsFingerprint,omitempty"`
-	// Same, for CybermanServer (iPhone). Empty = legacy HTTP;
-	// CybermanServer does not offer TLS yet (see README).
+	// Same, for CybermanServer (iPhone, v5+). Empty = legacy
+	// HTTP to a pre-v5 server (see README).
 	ServerTLSFingerprint string `json:"serverTlsFingerprint,omitempty"`
 }
 
@@ -172,6 +176,9 @@ func (st *Store) Update(in Settings) error {
 	if in.ServerPort != 0 {
 		cand.ServerPort = in.ServerPort
 	}
+	if in.ServerToken != "" {
+		cand.ServerToken = in.ServerToken
+	}
 	if in.MacCameraDevice >= 0 {
 		cand.MacCameraDevice = in.MacCameraDevice
 	}
@@ -294,6 +301,7 @@ func (s Settings) validate() error {
 	}
 	for _, f := range []struct{ name, token string }{
 		{"phoneToken", s.PhoneToken}, {"macToken", s.MacToken},
+		{"serverToken", s.ServerToken},
 	} {
 		if len(f.token) > 1024 {
 			return fmt.Errorf("%s is too long", f.name)
@@ -386,6 +394,7 @@ func (s Settings) PublicView() map[string]any {
 		"macHost": s.MacHost, "macPort": s.MacPort, "macTokenSet": s.MacToken != "",
 		"uiPort":     s.UIPort,
 		"serverHost": s.ServerHost, "serverPort": s.ServerPort,
+		"serverTokenSet":       s.ServerToken != "",
 		"macCameraDevice":      s.MacCameraDevice,
 		"macCameraSensitivity": s.MacCameraSensitivity,
 		"macCameraCaptureMode": s.MacCameraCaptureMode,
