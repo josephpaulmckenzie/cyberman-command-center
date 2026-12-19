@@ -242,7 +242,7 @@ func TestAwakeHoldLifecycle(t *testing.T) {
 	c := New()
 	starts, stops := 0, 0
 	c.AwakeStart = func() error { starts++; return nil }
-	c.AwakeStop = func() { stops++ }
+	c.AwakeStop = func() error { stops++; return nil }
 	// Preview alone does not hold the Mac awake.
 	c.SetPreview(true)
 	if starts != 0 || c.Status()["awakeHeld"] != false {
@@ -339,7 +339,7 @@ func TestMacSensitivityThresholds(t *testing.T) {
 func TestDisarmDuringEnumerationNeverLaunches(t *testing.T) {
 	cam := New()
 	cam.AwakeStart = func() error { return nil }
-	cam.AwakeStop = func() {}
+	cam.AwakeStop = func() error { return nil }
 	cam.findFFmpegFn = func() string { return "/fake/ffmpeg" }
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -376,7 +376,7 @@ func TestDisarmDuringEnumerationNeverLaunches(t *testing.T) {
 func TestConcurrentReconcileSingleLaunch(t *testing.T) {
 	cam := New()
 	cam.AwakeStart = func() error { return nil }
-	cam.AwakeStop = func() {}
+	cam.AwakeStop = func() error { return nil }
 	cam.findFFmpegFn = func() string { return "/fake/ffmpeg" }
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -433,7 +433,7 @@ func TestDisarmBeforeLaunchCheckNeverStarts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cam := New()
 			cam.AwakeStart = func() error { return nil }
-			cam.AwakeStop = func() {}
+			cam.AwakeStop = func() error { return nil }
 			gen := tc.setup(cam)
 			starts := 0
 			cam.startCmdFn = func(cmd *exec.Cmd) error {
@@ -458,7 +458,7 @@ func TestDisarmBeforeLaunchCheckNeverStarts(t *testing.T) {
 func TestDisarmCannotInterleaveLaunchRegistration(t *testing.T) {
 	cam := New()
 	cam.AwakeStart = func() error { return nil }
-	cam.AwakeStop = func() {}
+	cam.AwakeStop = func() error { return nil }
 	cam.armed = true
 	cam.starting = true
 	cam.gen = 1
@@ -497,7 +497,7 @@ func TestDisarmCannotInterleaveLaunchRegistration(t *testing.T) {
 func TestFailedLaunchRecoversAndRearmStarts(t *testing.T) {
 	cam := New()
 	cam.AwakeStart = func() error { return nil }
-	cam.AwakeStop = func() {}
+	cam.AwakeStop = func() error { return nil }
 	cam.armed = true
 	cam.starting = true
 	cam.gen = 1
