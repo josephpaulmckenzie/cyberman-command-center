@@ -340,8 +340,8 @@ func TestLanCameraAlertsAuthListAndImage(t *testing.T) {
 }
 
 func TestCameraAlertsUIV184(t *testing.T) {
-	if version.Version != "1.10.4" {
-		t.Fatalf("version.Version = %q, want 1.10.4", version.Version)
+	if version.Version != "1.10.5" {
+		t.Fatalf("version.Version = %q, want 1.10.5", version.Version)
 	}
 	for _, want := range []string{
 		// Recent-alerts strips integrated into the existing camera
