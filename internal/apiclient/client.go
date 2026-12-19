@@ -4,6 +4,7 @@ package apiclient
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -60,14 +61,26 @@ func pinnedTransport(fingerprint string) *http.Transport {
 
 func hostPort(host string, port int) string {
 	host = strings.TrimSpace(host)
-	// Settings validation already rejects scheme/path smuggling;
-	// JoinHostPort additionally brackets IPv6 correctly.
-	return net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port))
+	// Accept bracketed IPv6 ("[::1]") as settings may store it;
+	// JoinHostPort re-adds brackets exactly once. Only strip a
+	// matched pair so malformed hosts are not silently repaired.
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
+}
+
+// BaseURL is the shared scheme://host:port constructor for every
+// LAN peer (phone, Mac agent, CybermanServer). It handles IPv4,
+// DNS names, and bracketed or unbracketed IPv6 without
+// double-bracketing. Callers validate scheme/host beforehand.
+func BaseURL(scheme, host string, port int) string {
+	return scheme + "://" + hostPort(host, port)
 }
 
 func New(host string, port int, token string) *Client {
 	return &Client{
-		base:  "http://" + hostPort(host, port),
+		base:  BaseURL("http", host, port),
 		token: token,
 		hc:    httpClient(25 * time.Second), // photo/lights can take seconds
 	}
@@ -84,9 +97,9 @@ func NewPinned(host string, port int, token, fingerprint string) *Client {
 // A configured fingerprint always means HTTPS + pin check; a TLS
 // failure is returned as an error, never retried over HTTP.
 func NewPinnedTimeout(host string, port int, token, fingerprint string, timeout time.Duration) *Client {
-	c := &Client{base: "http://" + hostPort(host, port), token: token, hc: httpClient(timeout)}
+	c := &Client{base: BaseURL("http", host, port), token: token, hc: httpClient(timeout)}
 	if strings.TrimSpace(fingerprint) != "" {
-		c.base = "https://" + hostPort(host, port)
+		c.base = BaseURL("https", host, port)
 		c.hc.Transport = pinnedTransport(fingerprint)
 	}
 	return c
@@ -124,6 +137,12 @@ func NewBase(base, token string, timeout time.Duration, fingerprint string) *Cli
 }
 
 func (c *Client) Do(method, path string, body any) (map[string]any, error) {
+	return c.DoContext(context.Background(), method, path, body)
+}
+
+// DoContext is Do with caller cancellation/deadline propagation
+// (dashboard status collection bounds every peer by one deadline).
+func (c *Client) DoContext(ctx context.Context, method, path string, body any) (map[string]any, error) {
 	if !strings.HasPrefix(path, "/") || strings.Contains(path, "://") {
 		return nil, fmt.Errorf("invalid API path")
 	}
@@ -135,7 +154,7 @@ func (c *Client) Do(method, path string, body any) (map[string]any, error) {
 		}
 		rdr = bytes.NewReader(b)
 	}
-	req, err := http.NewRequest(method, c.base+path, rdr)
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rdr)
 	if err != nil {
 		return nil, err
 	}
@@ -184,6 +203,9 @@ func (c *Client) Do(method, path string, body any) (map[string]any, error) {
 }
 
 func (c *Client) Get(path string) (map[string]any, error) { return c.Do("GET", path, nil) }
+func (c *Client) GetContext(ctx context.Context, path string) (map[string]any, error) {
+	return c.DoContext(ctx, "GET", path, nil)
+}
 func (c *Client) Post(path string, body any) (map[string]any, error) {
 	return c.Do("POST", path, body)
 }
@@ -197,7 +219,11 @@ type Section struct {
 }
 
 func FetchSection(c *Client, path string) Section {
-	data, err := c.Get(path)
+	return FetchSectionContext(context.Background(), c, path)
+}
+
+func FetchSectionContext(ctx context.Context, c *Client, path string) Section {
+	data, err := c.GetContext(ctx, path)
 	if err != nil {
 		return Section{Connected: false, Reason: FriendlyErr(err)}
 	}

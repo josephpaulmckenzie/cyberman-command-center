@@ -636,9 +636,19 @@ function transition(key,val,kind,onText,offText){
  if(prevState[key]!==undefined&&prevState[key]!==val)addActivity(kind,val?onText:offText);
  prevState[key]=val;
 }
+/* Refresh guard: periodic polls never pile up behind a slow
+   status response, and a queued/explicit refresh re-runs once
+   after. Sequence numbers ensure an older response can never
+   overwrite state from a newer request. */
+let refreshInFlight=false,refreshQueued=false,refreshSeq=0;
 async function refresh(){
+ if(refreshInFlight){refreshQueued=true;return}
+ refreshInFlight=true;
+ const seq=++refreshSeq;
+ try{
  let s;
  try{s=await j('/api/ui/status')}catch(e){return}
+ if(seq!==refreshSeq)return; /* stale response: newer refresh owns the UI */
  lastStatus=s;
  const phoneD=s.phone.connected?(s.phone.data||{}):null;
  const batt=phoneD&&phoneD.battery?phoneD.battery:{};
@@ -744,7 +754,11 @@ async function refresh(){
  }
  pollMacVideo();
  const c=await j('/api/ui/clips');
- $('clips').innerHTML=c.clips.map((e,i)=>'<div class="clip">'+(i+1)+'. ['+esc(e.source)+'] '+esc(e.text.slice(0,120))+'</div>').join('')||'<div class="muted">No clips yet.</div>';
+ if(seq===refreshSeq&&!refreshQueued)$('clips').innerHTML=c.clips.map((e,i)=>'<div class="clip">'+(i+1)+'. ['+esc(e.source)+'] '+esc(e.text.slice(0,120))+'</div>').join('')||'<div class="muted">No clips yet.</div>';
+ }finally{
+  refreshInFlight=false;
+  if(refreshQueued){refreshQueued=false;refresh()}
+ }
 }
 const ACT_LABELS={'/api/ring':'Ring phone','/api/battery':'Battery check','/api/clipboard':'Clipboard sent to phone','/api/clips':'Fetched phone clips'};
 async function act(path,body){const r=await j('/api/ui/phone/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path,body:body||{}})});log(r);if(ACT_LABELS[path])addActivity('phone',ACT_LABELS[path]+(r.ok?'':' (failed)'));refresh();return r}

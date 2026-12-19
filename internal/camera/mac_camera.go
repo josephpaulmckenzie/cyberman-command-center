@@ -296,6 +296,7 @@ type Camera struct {
 	lanPreviewGen   int
 	LanPreviewTTL   time.Duration // tests shorten
 	running         bool          // ffmpeg capture process alive
+	starting        bool          // startup claimed (enumeration/launch pending)
 
 	ffmpegPath string
 	deviceIdx  int
@@ -332,6 +333,11 @@ type Camera struct {
 	// encodeClip writes the mp4 for buffered frames (fake in
 	// tests); nil = encodeClipFFmpeg with the capture ffmpeg.
 	encodeClip func(ffmpeg string, frames [][]byte, fps int, outPath string) error
+	// Startup seams (tests): nil = real ffmpeg lookup, device
+	// enumeration, and capture-loop launch.
+	findFFmpegFn    func() string
+	enumerateFn     func(ffmpeg string) []videoDevice
+	launchCaptureFn func(ffmpeg string, deviceIdx, gen int)
 	// clipDir is where clips/thumbnails/retention live;
 	// nil = SnapshotsDir (same dir SaveSnapshotLocal uses).
 	clipDir func() string
@@ -359,6 +365,7 @@ func (c *Camera) Status() map[string]any {
 		"preview":       c.preview || c.lanPreview,
 		"lanPreview":    c.lanPreview,
 		"running":       c.running,
+		"starting":      c.starting,
 		"ffmpegPath":    c.ffmpegPath,
 		"deviceIndex":   c.deviceIdx,
 		"deviceName":    c.deviceName,
@@ -580,30 +587,58 @@ func (c *Camera) stopCaffeinate() {
 	}
 }
 
+// reconcile is the single lifecycle gate. Startup is claimed
+// (starting=true, fresh generation) BEFORE device enumeration,
+// which can take seconds: a disarm during enumeration sees the
+// pending startup and invalidates its generation, so the stale
+// startup can never launch ffmpeg afterwards. Concurrent
+// reconciles while starting/running never start a duplicate.
 func (c *Camera) reconcile() string {
 	c.syncAwake()
 	c.mu.Lock()
 	want := c.armed || c.preview || c.lanPreview
-	running := c.running
-	c.mu.Unlock()
-	if want && !running {
-		return c.startCapture()
+	if want && !c.running && !c.starting {
+		c.starting = true
+		c.gen++
+		gen := c.gen
+		c.mu.Unlock()
+		return c.startCapture(gen)
 	}
-	if !want && running {
+	needStop := !want && (c.running || c.starting)
+	c.mu.Unlock()
+	if needStop {
 		c.stopCapture()
 	}
 	return ""
 }
 
-func (c *Camera) startCapture() string {
-	ffmpeg := findFFmpeg(exec.LookPath, os.Stat)
+// startupCurrentLocked reports whether gen still owns a wanted
+// startup. Caller holds c.mu.
+func (c *Camera) startupCurrentLocked(gen int) bool {
+	return gen == c.gen && c.starting &&
+		(c.armed || c.preview || c.lanPreview)
+}
+
+func (c *Camera) startCapture(gen int) string {
+	find := c.findFFmpegFn
+	if find == nil {
+		find = func() string { return findFFmpeg(exec.LookPath, os.Stat) }
+	}
+	ffmpeg := find()
 	if ffmpeg == "" {
 		c.mu.Lock()
-		c.lastError = ffmpegSetupText
+		if gen == c.gen {
+			c.starting = false
+			c.lastError = ffmpegSetupText
+		}
 		c.mu.Unlock()
 		return ffmpegSetupText
 	}
-	devices := listDevices(ffmpeg)
+	enumerate := c.enumerateFn
+	if enumerate == nil {
+		enumerate = listDevices
+	}
+	devices := enumerate(ffmpeg) // slow; no lock held
 	pref := 0
 	if c.DevicePref != nil {
 		pref = c.DevicePref()
@@ -616,28 +651,27 @@ func (c *Camera) startCapture() string {
 		}
 	}
 	if len(devices) > 0 && dev.Name == "" {
-		// Preferred index not present: use the first real device.
 		dev = devices[0]
 	}
 
+	// Recheck desired state + generation immediately before
+	// launch: a disarm (or newer startup) during enumeration
+	// invalidated gen, and this stale startup must not launch.
 	c.mu.Lock()
-	// A second reconcile may have passed its "not running" check
-	// before the first FFmpeg process registered itself. Invalidate
-	// the old generation and kill any process it already published.
-	oldCmd := c.cmd
-	c.cmd = nil
-	c.running = false
+	if !c.startupCurrentLocked(gen) {
+		c.mu.Unlock()
+		return ""
+	}
 	c.ffmpegPath = ffmpeg
 	c.deviceIdx = dev.Index
 	c.deviceName = dev.Name
-	c.gen++
-	gen := c.gen
+	launch := c.launchCaptureFn
 	c.mu.Unlock()
-	if oldCmd != nil && oldCmd.Process != nil {
-		_ = oldCmd.Process.Kill()
+	if launch != nil {
+		launch(ffmpeg, dev.Index, gen)
+	} else {
+		go c.captureLoop(ffmpeg, dev.Index, gen)
 	}
-
-	go c.captureLoop(ffmpeg, dev.Index, gen)
 	return ""
 }
 
@@ -747,6 +781,7 @@ func (c *Camera) captureEnded(gen int, errText string) (bool, bool) {
 		return false, false
 	}
 	c.running = false
+	c.starting = false
 	c.cmd = nil
 	want := c.armed || c.preview || c.lanPreview
 	if want && errText != "" && c.lastError == "" {
@@ -776,6 +811,15 @@ func (c *Camera) finalizeRecordingAsyncForGeneration(gen int, reason string) {
 // runCapture spawns one ffmpeg attempt and pumps frames until it
 // exits or is killed. Returns frames seen + stderr tail.
 func (c *Camera) runCapture(ffmpeg string, args []string, gen int) (int, string) {
+	// Final gate immediately before process launch (each retry
+	// attempt included): stale generation or no longer wanted
+	// means ffmpeg must not start.
+	c.mu.Lock()
+	current := gen == c.gen && (c.armed || c.preview || c.lanPreview)
+	c.mu.Unlock()
+	if !current {
+		return 0, ""
+	}
 	cmd := exec.Command(ffmpeg, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -795,6 +839,7 @@ func (c *Camera) runCapture(ffmpeg string, args []string, gen int) (int, string)
 	}
 	c.cmd = cmd
 	c.running = true
+	c.starting = false
 	c.lastError = ""
 	c.mu.Unlock()
 
@@ -823,10 +868,11 @@ func (c *Camera) runCapture(ffmpeg string, args []string, gen int) (int, string)
 
 func (c *Camera) stopCapture() {
 	c.mu.Lock()
-	c.gen++ // invalidate the running loop
+	c.gen++ // invalidate running loop AND any pending startup
 	cmd := c.cmd
 	c.cmd = nil
 	c.running = false
+	c.starting = false
 	c.mu.Unlock()
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Kill()

@@ -644,7 +644,7 @@ func (s *server) handleCameraAlertPhone(w http.ResponseWriter, r *http.Request) 
 		scheme = "https"
 	}
 	proxyAlert(w, r, name,
-		fmt.Sprintf("%s://%s:%d/api/camera/alert?name=%s", scheme, host, port, url.QueryEscape(name)),
+		apiclient.BaseURL(scheme, host, port)+"/api/camera/alert?name="+url.QueryEscape(name),
 		map[string]string{"Authorization": "Bearer " + st.PhoneToken},
 		60*time.Second, "phone unreachable", st.PhoneTLSFingerprint)
 }

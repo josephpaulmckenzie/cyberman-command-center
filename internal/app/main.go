@@ -9,6 +9,7 @@
 package app
 
 import (
+	"context"
 	"crypto/tls"
 	"cyberman-command-center/internal/apiclient"
 	"cyberman-command-center/internal/camera"
@@ -28,6 +29,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -37,12 +39,13 @@ type server struct {
 	macCam         *camera.Camera
 	lyrics         *music.LyricsClient
 	artwork        *music.ArtworkClient
-	alertsDir      string      // snapshots dir override (tests); "" = ~/.cyberman-command-center/snapshots
-	videoRun       osaRunner   // osascript runner override (tests); nil = real osascript
-	videoGOOS      string      // GOOS override (tests); "" = runtime.GOOS
-	videoPollSleep func()      // poll delay override (tests); nil = 100ms
-	lanFingerprint string      // SHA-256 pin of the LAN TLS cert ("" until Run loads it)
-	proxy          *proxyState // isolated CybermanServer proxy origin (proxy_isolation.go)
+	alertsDir      string        // snapshots dir override (tests); "" = ~/.cyberman-command-center/snapshots
+	videoRun       osaRunner     // osascript runner override (tests); nil = real osascript
+	videoGOOS      string        // GOOS override (tests); "" = runtime.GOOS
+	videoPollSleep func()        // poll delay override (tests); nil = 100ms
+	lanFingerprint string        // SHA-256 pin of the LAN TLS cert ("" until Run loads it)
+	proxy          *proxyState   // isolated CybermanServer proxy origin (proxy_isolation.go)
+	statusTimeout  time.Duration // overall /api/ui/status deadline (tests shorten); 0 = defaultStatusTimeout
 }
 
 func (s *server) phoneClient() *apiclient.Client {
@@ -79,6 +82,11 @@ func (s *server) macClients() []*apiclient.Client {
 			}
 		}
 	}
+	// Bound probing: configured host + at most a few LAN
+	// addresses, never an unbounded interface list.
+	if len(hosts) > maxMacCandidates {
+		hosts = hosts[:maxMacCandidates]
+	}
 	var out []*apiclient.Client
 	for _, h := range hosts {
 		if h != "" {
@@ -88,19 +96,100 @@ func (s *server) macClients() []*apiclient.Client {
 	return out
 }
 
+const maxMacCandidates = 4
+
 func (s *server) macDo(method, path string, body any) (map[string]any, error) {
+	return s.macDoContext(context.Background(), method, path, body, 0)
+}
+
+// macDoContext probes candidate Mac addresses sequentially (a
+// POST must not be duplicated across hosts) under the caller's
+// deadline; each candidate also gets a per-attempt cap when the
+// caller set one via ctx. Cancellation stops further probing.
+func (s *server) macDoContext(ctx context.Context, method, path string, body any, perAttempt time.Duration) (map[string]any, error) {
 	var lastErr error
 	for _, c := range s.macClients() {
-		data, err := c.Do(method, path, body)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		attemptCtx := ctx
+		var attemptCancel context.CancelFunc
+		if perAttempt > 0 {
+			attemptCtx, attemptCancel = context.WithTimeout(ctx, perAttempt)
+		}
+		data, err := c.DoContext(attemptCtx, method, path, body)
+		if attemptCancel != nil {
+			attemptCancel()
+		}
 		if err == nil {
 			return data, nil
 		}
 		lastErr = err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if !strings.Contains(err.Error(), "unreachable") {
 			return data, err // auth/HTTP errors: host answered, stop
 		}
 	}
 	return nil, lastErr
+}
+
+// --- dashboard status collection (P2 reliability) ---
+
+const defaultStatusTimeout = 6 * time.Second
+
+type statusTask func(ctx context.Context) apiclient.Section
+
+// collectStatusSections runs independent status sources
+// concurrently with bounded parallelism under ctx's deadline.
+// Sources that miss the deadline (or whose ctx is cancelled)
+// return a partial "timed out" section instead of blocking the
+// whole dashboard; reachable sources keep their exact shape.
+func collectStatusSections(ctx context.Context, tasks map[string]statusTask, maxConcurrent int) map[string]apiclient.Section {
+	if maxConcurrent <= 0 {
+		maxConcurrent = 4
+	}
+	type result struct {
+		name string
+		sec  apiclient.Section
+	}
+	results := make(chan result, len(tasks))
+	sem := make(chan struct{}, maxConcurrent)
+	var wg sync.WaitGroup
+	for name, task := range tasks {
+		wg.Add(1)
+		go func(name string, task statusTask) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				results <- result{name, apiclient.Section{Connected: false, Reason: "status check timed out"}}
+				return
+			}
+			results <- result{name, task(ctx)}
+		}(name, task)
+	}
+	go func() { wg.Wait(); close(results) }()
+	out := make(map[string]apiclient.Section, len(tasks))
+	for len(out) < len(tasks) {
+		select {
+		case r, ok := <-results:
+			if !ok {
+				return out
+			}
+			out[r.name] = r.sec
+		case <-ctx.Done():
+			for name := range tasks {
+				if _, done := out[name]; !done {
+					out[name] = apiclient.Section{Connected: false, Reason: "status check timed out — device may be offline"}
+				}
+			}
+			return out
+		}
+	}
+	return out
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -136,25 +225,52 @@ func decodeStrictJSON(w http.ResponseWriter, r *http.Request, limit int64, dst a
 
 func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.settings.Get()
-	phone := apiclient.Section{Connected: false, Reason: "phone IP not set — add it in Settings (enable the API in CybermanWatch, Command Center card)"}
+	timeout := s.statusTimeout
+	if timeout <= 0 {
+		timeout = defaultStatusTimeout
+	}
+	// One overall deadline for every peer; request cancellation
+	// (browser went away) propagates to all of them.
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+
+	phoneTask := func(ctx context.Context) apiclient.Section {
+		if strings.TrimSpace(st.PhoneHost) == "" {
+			return apiclient.Section{Connected: false, Reason: "phone IP not set — add it in Settings (enable the API in CybermanWatch, Command Center card)"}
+		}
+		return apiclient.FetchSectionContext(ctx, s.phoneClient(), "/api/status")
+	}
+	macTask := func(ctx context.Context) apiclient.Section {
+		if st.MacToken == "" {
+			return apiclient.Section{Connected: false, Reason: "agent token not set — add it in Settings"}
+		}
+		// Per-candidate cap so probing dead addresses cannot eat
+		// the whole status deadline.
+		if data, err := s.macDoContext(ctx, "GET", "/api/status", nil, 1500*time.Millisecond); err == nil {
+			return apiclient.Section{Connected: true, Data: data}
+		} else {
+			return apiclient.Section{Connected: false, Reason: apiclient.FriendlyErr(err)}
+		}
+	}
+	serverTask := func(ctx context.Context) apiclient.Section {
+		return s.serverSectionContext(ctx)
+	}
+	sections := collectStatusSections(ctx, map[string]statusTask{
+		"phone": phoneTask, "mac": macTask, "server": serverTask,
+	}, 4)
+	phone, mac, server := sections["phone"], sections["mac"], sections["server"]
+
+	// Lights depend on the phone; fetch after phone status,
+	// still inside the same overall deadline.
 	lights := apiclient.Section{Connected: false, Reason: "lights route through the phone API; AiDot app still works meanwhile"}
 	if strings.TrimSpace(st.PhoneHost) != "" {
-		phone = apiclient.FetchSection(s.phoneClient(), "/api/status")
 		if phone.Connected {
-			lights = apiclient.FetchSection(s.phoneClient(), "/api/lights/status")
+			lights = apiclient.FetchSectionContext(ctx, s.phoneClient(), "/api/lights/status")
 		} else {
 			lights.Reason = "phone not connected"
 		}
 	}
-	mac := apiclient.Section{Connected: false, Reason: "agent token not set — add it in Settings"}
-	if st.MacToken != "" {
-		if data, err := s.macDo("GET", "/api/status", nil); err == nil {
-			mac = apiclient.Section{Connected: true, Data: data}
-		} else {
-			mac = apiclient.Section{Connected: false, Reason: apiclient.FriendlyErr(err)}
-		}
-	}
-	writeJSON(w, 200, map[string]any{"phone": phone, "mac": mac, "lights": lights, "settings": st.PublicView(), "lanTlsFingerprint": s.lanFingerprint, "transportSecurity": map[string]string{"phone": apiclient.TransportSecurity(st.PhoneTLSFingerprint), "mac": apiclient.TransportSecurity(st.MacTLSFingerprint), "server": apiclient.TransportSecurity(st.ServerTLSFingerprint), "lanCamera": "https-pinned"}, "macCamera": s.macCam.Status(), "system": system.Collect(), "server": s.serverSection(), "serverProxyOrigin": s.proxyOrigin()})
+	writeJSON(w, 200, map[string]any{"phone": phone, "mac": mac, "lights": lights, "settings": st.PublicView(), "lanTlsFingerprint": s.lanFingerprint, "transportSecurity": map[string]string{"phone": apiclient.TransportSecurity(st.PhoneTLSFingerprint), "mac": apiclient.TransportSecurity(st.MacTLSFingerprint), "server": apiclient.TransportSecurity(st.ServerTLSFingerprint), "lanCamera": "https-pinned"}, "macCamera": s.macCam.Status(), "system": system.Collect(), "server": server, "serverProxyOrigin": s.proxyOrigin()})
 }
 
 // Allowlisted phone-API proxy: Command Center can drive every spec'd

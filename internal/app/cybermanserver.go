@@ -8,6 +8,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"cyberman-command-center/internal/apiclient"
 	"encoding/json"
 	"fmt"
@@ -43,7 +44,7 @@ func (s *server) serverBase() (string, error) {
 	if strings.TrimSpace(st.ServerTLSFingerprint) != "" {
 		scheme = "https"
 	}
-	return fmt.Sprintf("%s://%s:%d", scheme, host, port), nil
+	return apiclient.BaseURL(scheme, host, port), nil
 }
 
 // addServerAuth attaches the CybermanServer bearer token
@@ -60,6 +61,10 @@ func (s *server) addServerAuth(req *http.Request) {
 
 // serverGetJSON fetches one of the two allowlisted JSON endpoints.
 func (s *server) serverGetJSON(p string) (map[string]any, error) {
+	return s.serverGetJSONContext(context.Background(), p)
+}
+
+func (s *server) serverGetJSONContext(ctx context.Context, p string) (map[string]any, error) {
 	if p != "/api/status" && p != "/api/files" {
 		return nil, fmt.Errorf("path not allowed")
 	}
@@ -68,7 +73,7 @@ func (s *server) serverGetJSON(p string) (map[string]any, error) {
 		return nil, err
 	}
 	client := apiclient.PinnedHTTPClient(4*time.Second, s.settings.Get().ServerTLSFingerprint)
-	req, err := http.NewRequest(http.MethodGet, base+p, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+p, nil)
 	if err != nil {
 		return nil, fmt.Errorf("%s", serverOfflineMsg)
 	}
@@ -99,7 +104,11 @@ func (s *server) serverGetJSON(p string) (map[string]any, error) {
 }
 
 func (s *server) serverSection() apiclient.Section {
-	data, err := s.serverGetJSON("/api/status")
+	return s.serverSectionContext(context.Background())
+}
+
+func (s *server) serverSectionContext(ctx context.Context) apiclient.Section {
+	data, err := s.serverGetJSONContext(ctx, "/api/status")
 	if err != nil {
 		return apiclient.Section{Connected: false, Reason: err.Error()}
 	}
