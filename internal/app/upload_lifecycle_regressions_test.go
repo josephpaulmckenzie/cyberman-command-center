@@ -31,6 +31,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -96,7 +97,20 @@ func (fu *flowingUpload) stop() {
 	})
 }
 
-func (fu *flowingUpload) awaitResponse(t *testing.T, what string) (int, string) {
+// flowingOutcome distinguishes the two legitimate endings of an
+// early-terminated flowing upload: a received HTTP response
+// (checked fully by callers) or a client-side connection reset /
+// transport failure before any response arrived. It is never an
+// ambiguous (0, "") success: callers must branch on Received and
+// the reset error is preserved for the failure/log message.
+type flowingOutcome struct {
+	Received bool
+	Code     int
+	Body     string
+	Err      error // set only when Received is false
+}
+
+func (fu *flowingUpload) awaitResponse(t *testing.T, what string) flowingOutcome {
 	t.Helper()
 	select {
 	case res := <-fu.result:
@@ -105,19 +119,20 @@ func (fu *flowingUpload) awaitResponse(t *testing.T, what string) (int, string) 
 			// flight can RST-clobber the early response before
 			// the client reads it; that is inherent to early
 			// termination, not a handler failure. The strict
-			// proofs are handler return + gate reuse below;
-			// when a response does arrive it is checked fully.
-			return 0, ""
+			// proofs are handler return + gate reuse in the
+			// callers; this outcome is reported explicitly,
+			// not silently treated as a response.
+			return flowingOutcome{Received: false, Err: res.err}
 		}
 		defer res.resp.Body.Close()
 		body, err := io.ReadAll(res.resp.Body)
 		if err != nil {
 			t.Fatalf("%s: reading response: %v", what, err)
 		}
-		return res.resp.StatusCode, string(body)
+		return flowingOutcome{Received: true, Code: res.resp.StatusCode, Body: string(body)}
 	case <-time.After(uploadTestDeadline):
 		t.Fatalf("%s: no response within %s while upload flowing", what, uploadTestDeadline)
-		return 0, ""
+		return flowingOutcome{}
 	}
 }
 
@@ -133,10 +148,12 @@ func TestUploadEarlyUpstreamFlowingClient(t *testing.T) {
 
 	up := startFlowingUpload(t, srv.URL+"/api/ui/server/upload")
 	<-started
-	code, body := up.awaitResponse(t, "direct early/flowing")
-	if code != 0 && (code != 200 || !strings.Contains(body, `"ok":false`) ||
-		!strings.Contains(body, "returned 401") || strings.Contains(body, `"ok":true`)) {
-		t.Fatalf("direct early/flowing: %d %q", code, body)
+	out := up.awaitResponse(t, "direct early/flowing")
+	if !out.Received {
+		t.Logf("direct early/flowing: no HTTP response (connection reset/transport failure, expected race): %v", out.Err)
+	} else if out.Code != 200 || !strings.Contains(out.Body, `"ok":false`) ||
+		!strings.Contains(out.Body, "returned 401") || strings.Contains(out.Body, `"ok":true`) {
+		t.Fatalf("direct early/flowing: received HTTP %d %q", out.Code, out.Body)
 	}
 	waitHandlerDone(t, handlerDone, "direct early/flowing")
 	assertGateReusable(t, s, "direct early/flowing")
@@ -155,9 +172,11 @@ func TestProxyUploadEarlyUpstreamFlowingClient(t *testing.T) {
 
 	up := startFlowingUpload(t, srv.URL+"/files/upload")
 	<-started
-	code, body := up.awaitResponse(t, "proxy early/flowing")
-	if code != 0 && (code != 500 || !strings.Contains(body, "upstream boom")) {
-		t.Fatalf("proxy early/flowing: %d %q", code, body)
+	out := up.awaitResponse(t, "proxy early/flowing")
+	if !out.Received {
+		t.Logf("proxy early/flowing: no HTTP response (connection reset/transport failure, expected race): %v", out.Err)
+	} else if out.Code != 500 || !strings.Contains(out.Body, "upstream boom") {
+		t.Fatalf("proxy early/flowing: received HTTP %d %q", out.Code, out.Body)
 	}
 	waitHandlerDone(t, handlerDone, "proxy early/flowing")
 	assertGateReusable(t, s, "proxy early/flowing")
@@ -168,16 +187,34 @@ func TestProxyUploadEarlyUpstreamFlowingClient(t *testing.T) {
 // rejected without contacting success paths, and a valid upload
 // still succeeds afterwards (gate + handler reusable).
 func TestUploadMalformedMultipartRejected(t *testing.T) {
-	var upstreamHits int
+	var upstreamHits, upstreamComplete atomic.Int64
 	mux := http.NewServeMux()
 	mux.HandleFunc("/files/upload", func(w http.ResponseWriter, r *http.Request) {
-		upstreamHits++
-		_, _ = io.Copy(io.Discard, r.Body)
+		upstreamHits.Add(1)
+		// Only a complete, well-formed multipart file counts as
+		// accepted upstream; an aborted/truncated stream fails
+		// FormFile and is never counted complete.
+		f, _, err := r.FormFile("file")
+		if err != nil {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.WriteHeader(400)
+			return
+		}
+		_, _ = io.Copy(io.Discard, f)
+		_ = f.Close()
+		upstreamComplete.Add(1)
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
 	s := downloadTestServer(t, mux)
 	srv, handlerDone := serveUploadHandler(t, s.handleServerUpload)
 	url := srv.URL + "/api/ui/server/upload"
+
+	assertNoUpstream := func(what string) {
+		t.Helper()
+		if got := upstreamHits.Load(); got != 0 {
+			t.Fatalf("%s: malformed request reached upstream %d time(s), want 0", what, got)
+		}
+	}
 
 	post := func(ct string, body io.Reader) (int, string) {
 		t.Helper()
@@ -199,6 +236,7 @@ func TestUploadMalformedMultipartRejected(t *testing.T) {
 		t.Fatalf("non-multipart: %d %q", code, body)
 	}
 	waitHandlerDone(t, handlerDone, "non-multipart")
+	assertNoUpstream("non-multipart")
 	assertGateReusable(t, s, "non-multipart")
 
 	// Wrong field name.
@@ -212,6 +250,7 @@ func TestUploadMalformedMultipartRejected(t *testing.T) {
 		t.Fatalf("wrong field: %d %q", code, body)
 	}
 	waitHandlerDone(t, handlerDone, "wrong field")
+	assertNoUpstream("wrong field")
 	assertGateReusable(t, s, "wrong field")
 
 	// Truncated multipart: file part starts, then EOF with no
@@ -221,10 +260,26 @@ func TestUploadMalformedMultipartRejected(t *testing.T) {
 	fw2, _ := mw2.CreateFormFile("file", "trunc.bin")
 	_, _ = fw2.Write([]byte("partial, no boundary follows"))
 	// deliberately no mw2.Close()
-	if code, body := post(mw2.FormDataContentType(), &trunc); strings.Contains(body, `"ok":true`) {
-		t.Fatalf("truncated multipart reported success: %d %q", code, body)
+	if code, body := post(mw2.FormDataContentType(), &trunc); code != 502 ||
+		!strings.Contains(body, `"ok":false`) || strings.Contains(body, `"ok":true`) {
+		t.Fatalf("truncated multipart: %d %q", code, body)
 	}
 	waitHandlerDone(t, handlerDone, "truncated multipart")
+	// Truncation is only discoverable at EOF, after the valid
+	// file-part header has already started streaming upstream
+	// (the bounded-memory design; buffering/spooling the whole
+	// file to pre-validate was explicitly rejected). So the
+	// isolation guarantee here is not zero contact but zero
+	// acceptance: exactly one aborted contact, no complete
+	// file received upstream, and the handler above returned
+	// 502 ok:false rather than the upstream response. The
+	// pre-validation malformed cases above assert hits==0.
+	if got := upstreamHits.Load(); got != 1 {
+		t.Fatalf("truncated multipart: upstream contacts=%d, want exactly 1 aborted contact", got)
+	}
+	if got := upstreamComplete.Load(); got != 0 {
+		t.Fatalf("truncated multipart: upstream accepted %d complete file(s), want 0", got)
+	}
 	assertGateReusable(t, s, "truncated multipart")
 
 	// Valid upload still succeeds after every failure above.
@@ -232,6 +287,12 @@ func TestUploadMalformedMultipartRejected(t *testing.T) {
 	s.handleServerUpload(rec, streamingUploadRequest(context.Background(), "/up", "after.bin", 10))
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"ok":true`) {
 		t.Fatalf("valid upload after malformed failures: %d %q", rec.Code, rec.Body.String())
+	}
+	if got := upstreamHits.Load(); got != 2 {
+		t.Fatalf("valid upload after malformed failures: upstream hits=%d, want 2 (1 aborted truncated + 1 valid)", got)
+	}
+	if got := upstreamComplete.Load(); got != 1 {
+		t.Fatalf("valid upload after malformed failures: upstream complete=%d, want exactly 1", got)
 	}
 	assertGateReusable(t, s, "after malformed reuse")
 }
