@@ -24,6 +24,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -209,20 +210,56 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctype := resp.Header.Get("Content-Type")
-	isHTML := strings.HasPrefix(strings.ToLower(ctype), "text/html")
 	capBytes := int64(serverHTMLCap)
 	if strings.HasPrefix(target, "/files/") && target != "/files/" {
 		capBytes = serverFileCap
 	}
+	writeServerProxyResponse(w, r, resp, target, capBytes)
+}
+
+// writeServerProxyResponse buffers the upstream body (bounded by
+// capBytes+1) and verifies integrity BEFORE committing success
+// headers, so an oversized, truncated, or interrupted upstream
+// response is never presented as a successful complete download.
+// Buffering is bounded by the existing caps (HTML 2 MiB, files
+// 100 MiB matching CybermanServer's upload cap).
+func writeServerProxyResponse(w http.ResponseWriter, r *http.Request,
+	resp *http.Response, target string, capBytes int64) {
 	if resp.ContentLength > capBytes {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
 			"ok": false, "error": "CybermanServer response too large to proxy"})
 		return
 	}
+	ctype := resp.Header.Get("Content-Type")
+	isHTML := strings.HasPrefix(strings.ToLower(ctype), "text/html")
 	if ctype == "" {
 		ctype = "application/octet-stream"
 	}
+
+	var data []byte
+	if r.Method != http.MethodHead {
+		var err error
+		data, err = io.ReadAll(io.LimitReader(resp.Body, capBytes+1))
+		if err != nil {
+			// Interrupted/incomplete upstream read (includes a
+			// body shorter than its Content-Length, which the
+			// transport surfaces as unexpected EOF).
+			writeJSON(w, http.StatusBadGateway, map[string]any{
+				"ok": false, "error": "CybermanServer response was incomplete; download not delivered"})
+			return
+		}
+		if int64(len(data)) > capBytes {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
+				"ok": false, "error": "CybermanServer response too large to proxy"})
+			return
+		}
+		if resp.ContentLength >= 0 && int64(len(data)) != resp.ContentLength {
+			writeJSON(w, http.StatusBadGateway, map[string]any{
+				"ok": false, "error": "CybermanServer response was incomplete; download not delivered"})
+			return
+		}
+	}
+
 	w.Header().Set("Content-Type", ctype)
 	if strings.HasPrefix(target, "/files/") && target != "/files/" {
 		// Rebuild disposition from the sanitized name; never
@@ -242,12 +279,6 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 
 	if isHTML && r.Method != http.MethodHead {
-		data, err := io.ReadAll(io.LimitReader(resp.Body, capBytes+1))
-		if err != nil || int64(len(data)) > capBytes {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false,
-				"error": "CybermanServer page too large to proxy"})
-			return
-		}
 		// Absolute same-server links/forms already resolve on
 		// this isolated origin, so they stay authenticated with
 		// no rewriting. The v5 login/logout flow is not proxied
@@ -259,12 +290,20 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 			html = strings.ReplaceAll(html, "action="+q+"/logout"+q, "action="+q+"#"+q)
 			html = strings.ReplaceAll(html, "action="+q+"/login"+q, "action="+q+"#"+q)
 		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(html)))
 		w.WriteHeader(resp.StatusCode)
 		_, _ = io.WriteString(w, html)
 		return
 	}
-	w.WriteHeader(resp.StatusCode)
-	if r.Method != http.MethodHead {
-		_, _ = io.Copy(w, io.LimitReader(resp.Body, capBytes))
+	if r.Method == http.MethodHead {
+		if resp.ContentLength >= 0 {
+			w.Header().Set("Content-Length",
+				strconv.FormatInt(resp.ContentLength, 10))
+		}
+		w.WriteHeader(resp.StatusCode)
+		return
 	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(resp.StatusCode)
+	_, _ = w.Write(data)
 }
