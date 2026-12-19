@@ -62,17 +62,28 @@ func TestCollectStatusDeadlinePartial(t *testing.T) {
 // Cancellation propagates to in-flight sources.
 func TestCollectStatusCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
+	started := make(chan struct{})
 	sawCancel := make(chan struct{})
 	done := make(chan map[string]apiclient.Section, 1)
 	go func() {
 		done <- collectStatusSections(ctx, map[string]statusTask{
 			"x": func(ctx context.Context) apiclient.Section {
+				close(started)
 				<-ctx.Done()
 				close(sawCancel)
 				return apiclient.Section{Connected: false, Reason: "cancelled"}
 			},
 		}, 2)
 	}()
+	// Wait until the task is actually running before cancelling:
+	// cancelling first lets collection observe the cancelled
+	// context before the task starts, so sawCancel never closes
+	// even though cancellation handling is correct.
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("status task never started")
+	}
 	cancel()
 	select {
 	case <-sawCancel:

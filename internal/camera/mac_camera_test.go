@@ -2,10 +2,12 @@ package camera
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -403,5 +405,134 @@ func TestConcurrentReconcileSingleLaunch(t *testing.T) {
 	defer mu.Unlock()
 	if launches != 1 {
 		t.Fatalf("launches = %d, want exactly 1", launches)
+	}
+}
+
+// Launch-race regression: a disarm (or stale generation) landing
+// before runCapture's final lifecycle check must prevent ffmpeg
+// from starting at all.
+func TestDisarmBeforeLaunchCheckNeverStarts(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(cam *Camera) int
+	}{
+		{"disarmed", func(cam *Camera) int {
+			cam.armed = true
+			cam.starting = true
+			cam.gen = 5
+			cam.SetArmed(false) // invalidates gen, clears starting
+			return 5
+		}},
+		{"stale generation", func(cam *Camera) int {
+			cam.armed = true
+			cam.starting = true
+			cam.gen = 6
+			return 5 // superseded generation
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cam := New()
+			cam.AwakeStart = func() error { return nil }
+			cam.AwakeStop = func() {}
+			gen := tc.setup(cam)
+			starts := 0
+			cam.startCmdFn = func(cmd *exec.Cmd) error {
+				starts++
+				return errors.New("must not be called")
+			}
+			frames, _ := cam.runCapture("/fake/ffmpeg", []string{"-i", "0:none"}, gen)
+			if starts != 0 || frames != 0 {
+				t.Fatalf("starts=%d frames=%d, want 0/0", starts, frames)
+			}
+			if cam.cmd != nil || cam.running {
+				t.Fatalf("stale launch registered a process: cmd=%v running=%v", cam.cmd, cam.running)
+			}
+		})
+	}
+}
+
+// Launch-race regression: the lifecycle mutex is held across the
+// final check, cmd.Start(), and c.cmd registration, so a disarm
+// issued during process startup cannot interleave — it blocks,
+// then stopCapture kills the just-registered process.
+func TestDisarmCannotInterleaveLaunchRegistration(t *testing.T) {
+	cam := New()
+	cam.AwakeStart = func() error { return nil }
+	cam.AwakeStop = func() {}
+	cam.armed = true
+	cam.starting = true
+	cam.gen = 1
+	disarmDone := make(chan struct{})
+	cam.startCmdFn = func(cmd *exec.Cmd) error {
+		if cam.mu.TryLock() {
+			cam.mu.Unlock()
+			t.Error("lifecycle mutex not held during cmd.Start()")
+		}
+		// Disarm while startup is inside Start(): it must wait
+		// for registration, then kill the registered process.
+		go func() {
+			cam.SetArmed(false)
+			close(disarmDone)
+		}()
+		return cmd.Start()
+	}
+	frames, _ := cam.runCapture("/bin/sleep", []string{"30"}, 1)
+	<-disarmDone
+	if frames != 0 {
+		t.Fatalf("frames=%d, want 0", frames)
+	}
+	st := cam.Status()
+	if st["armed"] != false || st["running"] != false || st["starting"] != false {
+		t.Fatalf("final state must be disarmed/stopped: %v", st)
+	}
+	cam.mu.Lock()
+	defer cam.mu.Unlock()
+	if cam.cmd != nil {
+		t.Fatal("disarm after registration left c.cmd set (orphaned process)")
+	}
+}
+
+// Failed ffmpeg startup must not wedge starting/running, and a
+// subsequent valid arm must start capture successfully.
+func TestFailedLaunchRecoversAndRearmStarts(t *testing.T) {
+	cam := New()
+	cam.AwakeStart = func() error { return nil }
+	cam.AwakeStop = func() {}
+	cam.armed = true
+	cam.starting = true
+	cam.gen = 1
+	cam.captureLoop("/nonexistent/ffmpeg-xyz", 0, 1)
+	st := cam.Status()
+	if st["running"] != false || st["starting"] != false {
+		t.Fatalf("failed launch wedged lifecycle: %v", st)
+	}
+	if st["lastError"] == "" {
+		t.Fatal("failed launch left no error reporting")
+	}
+
+	// Re-arm: a fresh generation starts and registers, then a
+	// disarm kills exactly that process.
+	cam.mu.Lock()
+	cam.starting = true
+	cam.gen++
+	gen := cam.gen
+	cam.mu.Unlock()
+	started := make(chan struct{})
+	cam.startCmdFn = func(cmd *exec.Cmd) error {
+		err := cmd.Start()
+		close(started)
+		return err
+	}
+	done := make(chan struct{})
+	go func() {
+		cam.runCapture("/bin/sleep", []string{"30"}, gen)
+		close(done)
+	}()
+	<-started
+	cam.SetArmed(false)
+	<-done
+	st = cam.Status()
+	if st["armed"] != false || st["running"] != false || st["starting"] != false {
+		t.Fatalf("re-arm/disarm final state wrong: %v", st)
 	}
 }

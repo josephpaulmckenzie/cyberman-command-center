@@ -338,6 +338,10 @@ type Camera struct {
 	findFFmpegFn    func() string
 	enumerateFn     func(ffmpeg string) []videoDevice
 	launchCaptureFn func(ffmpeg string, deviceIdx, gen int)
+	// startCmdFn starts the ffmpeg process (tests inject a fake
+	// to prove the lifecycle lock is held across launch);
+	// nil = cmd.Start.
+	startCmdFn func(cmd *exec.Cmd) error
 	// clipDir is where clips/thumbnails/retention live;
 	// nil = SnapshotsDir (same dir SaveSnapshotLocal uses).
 	clipDir func() string
@@ -811,15 +815,6 @@ func (c *Camera) finalizeRecordingAsyncForGeneration(gen int, reason string) {
 // runCapture spawns one ffmpeg attempt and pumps frames until it
 // exits or is killed. Returns frames seen + stderr tail.
 func (c *Camera) runCapture(ffmpeg string, args []string, gen int) (int, string) {
-	// Final gate immediately before process launch (each retry
-	// attempt included): stale generation or no longer wanted
-	// means ffmpeg must not start.
-	c.mu.Lock()
-	current := gen == c.gen && (c.armed || c.preview || c.lanPreview)
-	c.mu.Unlock()
-	if !current {
-		return 0, ""
-	}
 	cmd := exec.Command(ffmpeg, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -827,15 +822,32 @@ func (c *Camera) runCapture(ffmpeg string, args []string, gen int) (int, string)
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		return 0, err.Error()
+	start := c.startCmdFn
+	if start == nil {
+		start = func(cmd *exec.Cmd) error { return cmd.Start() }
 	}
+	// Final gate + process launch + registration are one atomic
+	// lifecycle step: c.mu is held across the generation/desired
+	// check, cmd.Start(), and c.cmd registration, so a disarm
+	// (which takes c.mu in SetArmed/SetPreview/SetLanPreview and
+	// stopCapture) cannot interleave between the check and the
+	// launch. It either lands before the check (ffmpeg never
+	// starts) or after registration (stopCapture kills the
+	// registered process). cmd.Start does not call back into
+	// Camera, so holding the lock cannot deadlock; the lock is
+	// released before reading stdout or waiting on the process.
 	c.mu.Lock()
-	if gen != c.gen {
+	if gen != c.gen || !(c.armed || c.preview || c.lanPreview) {
 		c.mu.Unlock()
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
 		return 0, ""
+	}
+	if err := start(cmd); err != nil {
+		// Leave starting=true: captureLoop may retry with looser
+		// args, and its final captureEnded clears starting/
+		// running. Clearing here would let a concurrent
+		// reconcile claim a duplicate startup mid-retry.
+		c.mu.Unlock()
+		return 0, err.Error()
 	}
 	c.cmd = cmd
 	c.running = true
