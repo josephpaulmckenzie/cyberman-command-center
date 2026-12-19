@@ -25,9 +25,13 @@ package app
 // alerts only, behind the existing Mac-token guard.
 
 import (
+	"crypto/rand"
 	"cyberman-command-center/internal/apiclient"
 	"cyberman-command-center/internal/camera"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -518,14 +522,27 @@ func (s *server) handleCameraAlertLocal(w http.ResponseWriter, r *http.Request) 
 	http.ServeContent(w, r, name, info.ModTime(), f)
 }
 
-// proxyAlert streams one validated alert file from an upstream
+// proxyAlert relays one validated alert file from an upstream
 // (CybermanServer or phone), forwarding the browser's Range
 // header and passing through 206/Content-Range when the upstream
 // honors it (an upstream that ignores Range simply returns the
-// whole file with 200, which browsers still play). Per-type cap
-// applies to the total file size when known.
+// whole file with 200, which browsers still play).
+//
+// Size enforcement is exact: the body is buffered up to cap+1
+// bytes BEFORE any success header is written, so an oversized,
+// truncated, or interrupted upstream response is reported as an
+// error instead of a silently truncated "complete" file, and
+// never more than the cap is transmitted. Buffering is bounded
+// by the same 8/25 MB caps the LAN base64 path already uses.
 func proxyAlert(w http.ResponseWriter, r *http.Request, name, upstream string,
 	headers map[string]string, timeout time.Duration, offlineMsg, fingerprint string) {
+	proxyAlertWithCap(w, r, name, upstream, headers, timeout, offlineMsg,
+		fingerprint, alertCapFor(name))
+}
+
+func proxyAlertWithCap(w http.ResponseWriter, r *http.Request, name, upstream string,
+	headers map[string]string, timeout time.Duration, offlineMsg, fingerprint string,
+	capBytes int64) {
 	req, err := http.NewRequest(http.MethodGet, upstream, nil)
 	if err != nil {
 		writeJSON(w, 502, map[string]any{"ok": false, "error": offlineMsg})
@@ -553,13 +570,60 @@ func proxyAlert(w http.ResponseWriter, r *http.Request, name, upstream string,
 			"ok": false, "error": fmt.Sprintf("upstream returned %d", resp.StatusCode)})
 		return
 	}
-	capBytes := alertCapFor(name)
-	if total := contentRangeTotal(resp.Header.Get("Content-Range")); total > capBytes {
+	tooLarge := func() {
 		writeJSON(w, 413, map[string]any{"ok": false, "error": "alert file too large"})
+	}
+	badUpstream := func(msg string) {
+		writeJSON(w, 502, map[string]any{"ok": false, "error": msg})
+	}
+	// Declared sizes are checked before reading, but never trusted:
+	// the buffered body length is verified against them below.
+	if resp.ContentLength > capBytes {
+		tooLarge()
 		return
 	}
-	if resp.StatusCode == 200 && resp.ContentLength > capBytes {
-		writeJSON(w, 413, map[string]any{"ok": false, "error": "alert file too large"})
+	var rangeLen int64 = -1
+	if resp.StatusCode == 206 {
+		start, end, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
+		if !ok {
+			badUpstream("upstream sent an invalid Content-Range")
+			return
+		}
+		// The cap applies to the whole file, not just this range:
+		// an unknown total cannot prove the file is within cap.
+		if total < 0 || total > capBytes {
+			tooLarge()
+			return
+		}
+		rangeLen = end - start + 1
+		if rangeLen > capBytes {
+			tooLarge()
+			return
+		}
+		if resp.ContentLength >= 0 && resp.ContentLength != rangeLen {
+			badUpstream("upstream Content-Length does not match Content-Range")
+			return
+		}
+	} else if resp.Header.Get("Content-Range") != "" {
+		badUpstream("upstream sent Content-Range with a 200 response")
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, capBytes+1))
+	if err != nil {
+		// Includes unexpected EOF: declared length not delivered.
+		badUpstream("upstream response was interrupted")
+		return
+	}
+	if int64(len(data)) > capBytes {
+		tooLarge()
+		return
+	}
+	if resp.ContentLength >= 0 && int64(len(data)) != resp.ContentLength {
+		badUpstream("upstream response length does not match Content-Length")
+		return
+	}
+	if rangeLen >= 0 && int64(len(data)) != rangeLen {
+		badUpstream("upstream response length does not match Content-Range")
 		return
 	}
 	setAlertHeaders(w, r, name)
@@ -569,22 +633,56 @@ func proxyAlert(w http.ResponseWriter, r *http.Request, name, upstream string,
 	if resp.StatusCode == 206 || resp.Header.Get("Accept-Ranges") != "" {
 		w.Header().Set("Accept-Ranges", "bytes")
 	}
-	if resp.ContentLength >= 0 {
-		w.Header().Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
-	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, io.LimitReader(resp.Body, capBytes+1))
+	_, _ = w.Write(data)
+}
+
+// parseContentRange parses "bytes start-end/total" strictly.
+// total is -1 for "*". ok is false for any malformed or
+// inconsistent value (start>end, end>=total, negatives, junk).
+func parseContentRange(cr string) (start, end, total int64, ok bool) {
+	rest, found := strings.CutPrefix(strings.TrimSpace(cr), "bytes ")
+	if !found {
+		return 0, 0, 0, false
+	}
+	rangePart, totalPart, found := strings.Cut(rest, "/")
+	if !found {
+		return 0, 0, 0, false
+	}
+	startPart, endPart, found := strings.Cut(rangePart, "-")
+	if !found {
+		return 0, 0, 0, false
+	}
+	parse := func(v string) (int64, bool) {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return 0, false
+		}
+		n, err := strconv.ParseInt(v, 10, 64)
+		return n, err == nil && n >= 0
+	}
+	var okS, okE bool
+	start, okS = parse(startPart)
+	end, okE = parse(endPart)
+	if !okS || !okE || start > end {
+		return 0, 0, 0, false
+	}
+	if strings.TrimSpace(totalPart) == "*" {
+		return start, end, -1, true
+	}
+	total, ok = parse(totalPart)
+	if !ok || total == 0 || end >= total {
+		return 0, 0, 0, false
+	}
+	return start, end, total, true
 }
 
 // contentRangeTotal parses the total from "bytes start-end/total"
-// (0 when absent or "*").
+// (0 when absent, "*", or invalid).
 func contentRangeTotal(cr string) int64 {
-	i := strings.LastIndex(cr, "/")
-	if i < 0 {
-		return 0
-	}
-	total, err := strconv.ParseInt(strings.TrimSpace(cr[i+1:]), 10, 64)
-	if err != nil || total < 0 {
+	_, _, total, ok := parseContentRange(cr)
+	if !ok || total < 0 {
 		return 0
 	}
 	return total
@@ -691,36 +789,133 @@ func alertDeleteFiles(req alertDeleteRequest) ([]string, error) {
 	return files, nil
 }
 
+// Local alert deletion and filesystem races.
+//
+// Directory-relative no-follow deletion (openat/unlinkat) is not
+// available portably here: Go 1.23's syscall package has no
+// Openat/Unlinkat on darwin, golang.org/x/sys would be a new
+// dependency, and the darwin build is CGO_ENABLED=0. Instead the
+// verified file is claimed by an atomic rename to a random
+// quarantine name in the same directory, its identity is
+// re-checked against the opened file, and only then removed:
+//
+//   - rename/remove act on a symlink itself, never its target,
+//     so a symlink swapped in at any point cannot redirect the
+//     deletion outside the snapshots directory;
+//   - identity mismatch (replacement file/symlink/directory)
+//     aborts and restores the quarantined entry when the
+//     original name is still free;
+//   - concurrent deletions race on the rename: exactly one
+//     claims the file, the rest see it missing (404).
+//
+// Remaining limitation: an attacker who can write the snapshots
+// directory itself could swap entries during the tiny windows
+// above; the worst case is deleting/restoring a same-directory
+// entry, never a file outside it. Replacing the snapshots
+// directory itself (write access to its parent) is outside the
+// threat model, as with listing/serving.
+type localAlertDelete struct {
+	dir        string
+	name       string
+	path       string
+	quarantine string
+	file       *os.File
+	info       os.FileInfo
+}
+
+// prepareLocalAlertDelete validates name and pins the file's
+// identity by opening it. Returns (nil, status, err) on failure.
+func (s *server) prepareLocalAlertDelete(name string) (*localAlertDelete, int, error) {
+	if !validAlertName(name) {
+		return nil, 400, fmt.Errorf("bad file name")
+	}
+	dir := s.alertsDirPath()
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, 404, fmt.Errorf("alert not found")
+	}
+	dirInfo, err := os.Stat(realDir)
+	if err != nil || !dirInfo.IsDir() {
+		return nil, 404, fmt.Errorf("alert not found")
+	}
+	// The configured dir must still be the directory we resolved.
+	if cur, err := os.Stat(dir); err != nil || !os.SameFile(dirInfo, cur) {
+		return nil, 400, fmt.Errorf("bad file name")
+	}
+	path := filepath.Join(dir, name)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		// Missing, symlink, directory, device: never deletable.
+		return nil, 404, fmt.Errorf("alert not found")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, 404, fmt.Errorf("alert not found")
+	}
+	finfo, err := f.Stat()
+	if err != nil || !finfo.Mode().IsRegular() || !os.SameFile(info, finfo) {
+		_ = f.Close()
+		return nil, 400, fmt.Errorf("alert changed during delete")
+	}
+	var rnd [16]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		_ = f.Close()
+		return nil, 500, fmt.Errorf("could not delete alert")
+	}
+	quarantine := filepath.Join(dir, ".cc-delete-"+hex.EncodeToString(rnd[:])+".tmp")
+	if _, err := os.Lstat(quarantine); !errors.Is(err, os.ErrNotExist) {
+		_ = f.Close()
+		return nil, 500, fmt.Errorf("could not delete alert")
+	}
+	return &localAlertDelete{
+		dir: dir, name: name, path: path, quarantine: quarantine,
+		file: f, info: finfo,
+	}, 200, nil
+}
+
+// execute claims the prepared file by rename, re-verifies its
+// identity under the quarantine name, and removes it.
+func (d *localAlertDelete) execute() (bool, int, error) {
+	defer d.file.Close()
+	if err := os.Rename(d.path, d.quarantine); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, 404, fmt.Errorf("alert not found")
+		}
+		return false, 500, fmt.Errorf("could not delete alert")
+	}
+	qinfo, err := os.Lstat(d.quarantine)
+	if err != nil || !qinfo.Mode().IsRegular() || !os.SameFile(d.info, qinfo) {
+		// What we claimed is not the verified file (swapped
+		// symlink/replacement). Put it back if the name is free;
+		// never delete it, and never follow it anywhere.
+		if _, lerr := os.Lstat(d.path); errors.Is(lerr, os.ErrNotExist) {
+			_ = os.Rename(d.quarantine, d.path)
+		}
+		return false, 400, fmt.Errorf("alert changed during delete")
+	}
+	if err := os.Remove(d.quarantine); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			// Already gone; the verified file no longer exists.
+			return true, 200, nil
+		}
+		if _, lerr := os.Lstat(d.path); errors.Is(lerr, os.ErrNotExist) {
+			_ = os.Rename(d.quarantine, d.path)
+		}
+		return false, 500, fmt.Errorf("could not delete alert")
+	}
+	return true, 200, nil
+}
+
 // deleteLocalAlertFile removes one validated snapshots-dir file.
 // Same traversal/symlink containment as resolveLocalAlert but no
 // size cap — an oversized alert must still be deletable.
 // Returns (deleted, httpStatus, err); missing file is 404.
 func (s *server) deleteLocalAlertFile(name string) (bool, int, error) {
-	if !validAlertName(name) {
-		return false, 400, fmt.Errorf("bad file name")
-	}
-	dir := s.alertsDirPath()
-	realDir, err := filepath.EvalSymlinks(dir)
+	prepared, status, err := s.prepareLocalAlertDelete(name)
 	if err != nil {
-		return false, 404, fmt.Errorf("alert not found")
+		return false, status, err
 	}
-	path := filepath.Join(dir, name)
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return false, 404, fmt.Errorf("alert not found")
-	}
-	realPath, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return false, 404, fmt.Errorf("alert not found")
-	}
-	rel, err := filepath.Rel(realDir, realPath)
-	if err != nil || rel != name {
-		return false, 400, fmt.Errorf("bad file name")
-	}
-	if err := os.Remove(realPath); err != nil {
-		return false, 500, fmt.Errorf("could not delete alert")
-	}
-	return true, 200, nil
+	return prepared.execute()
 }
 
 // deleteServerAlertFile calls CybermanServer v6
@@ -762,6 +957,138 @@ func (s *server) deleteServerAlertFile(name string) (bool, int, error) {
 	}
 }
 
+// sanitizeUpstreamError keeps a useful upstream message without
+// leaking the token or control characters into our response.
+func sanitizeUpstreamError(msg, token string) string {
+	if token != "" {
+		msg = strings.ReplaceAll(msg, token, "[redacted]")
+	}
+	msg = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, msg)
+	msg = strings.TrimSpace(msg)
+	if len(msg) > 200 {
+		msg = msg[:200]
+	}
+	return msg
+}
+
+// parsePhoneDeleted strictly validates the phone's "deleted"
+// field: a non-empty array of valid alert names. Anything else
+// is malformed and must never be reported as deleted.
+func parsePhoneDeleted(out map[string]any) ([]string, bool) {
+	raw, ok := out["deleted"].([]any)
+	if !ok || len(raw) == 0 {
+		return nil, false
+	}
+	deleted := []string{}
+	seen := map[string]bool{}
+	for _, v := range raw {
+		name, ok := v.(string)
+		if !ok || !validAlertName(name) {
+			return nil, false
+		}
+		if !seen[name] {
+			seen[name] = true
+			deleted = append(deleted, name)
+		}
+	}
+	return deleted, true
+}
+
+// deletePhoneAlert calls CybermanWatch
+// DELETE /api/camera/alerts/<name> (token + pinned TLS) and
+// requires an explicit application-level success: HTTP 200 with
+// ok:true and a well-formed deleted list. Missing/false ok,
+// malformed JSON, or a malformed deleted field are failures and
+// report nothing deleted (except a well-formed partial list on
+// an explicit ok:false). Returns (deleted, httpStatus, err).
+func (s *server) deletePhoneAlert(name string) ([]string, int, error) {
+	st := s.settings.Get()
+	host := strings.TrimSpace(st.PhoneHost)
+	if host == "" || strings.ContainsAny(host, "/\\ \t") ||
+		strings.Contains(host, "://") || st.PhoneToken == "" {
+		return nil, 502, fmt.Errorf("phone IP/token not set in Settings")
+	}
+	port := st.PhonePort
+	if port <= 0 || port > 65535 {
+		port = 8770
+	}
+	scheme := "http"
+	if strings.TrimSpace(st.PhoneTLSFingerprint) != "" {
+		scheme = "https"
+	}
+	upstream := apiclient.BaseURL(scheme, host, port) +
+		"/api/camera/alerts/" + url.PathEscape(name)
+	req, err := http.NewRequest(http.MethodDelete, upstream, nil)
+	if err != nil {
+		return nil, 502, fmt.Errorf("phone unreachable or delete unsupported (needs CybermanWatch v2.3.1+)")
+	}
+	req.Header.Set("Authorization", "Bearer "+st.PhoneToken)
+	client := apiclient.PinnedHTTPClient(10*time.Second, st.PhoneTLSFingerprint)
+	resp, err := client.Do(req)
+	if err != nil {
+		if strings.Contains(err.Error(), "certificate fingerprint mismatch") ||
+			strings.Contains(err.Error(), "server presented no certificate") {
+			return nil, 502, fmt.Errorf("phone TLS fingerprint mismatch — re-pair it in Settings")
+		}
+		return nil, 502, fmt.Errorf("phone unreachable or delete unsupported (needs CybermanWatch v2.3.1+)")
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, (64<<10)+1))
+	if err != nil || len(data) > 64<<10 {
+		return nil, 502, fmt.Errorf("phone sent an unreadable delete response")
+	}
+	var out map[string]any
+	decodeErr := json.Unmarshal(data, &out)
+	upstreamMsg := ""
+	if decodeErr == nil && out != nil {
+		if m, ok := out["error"].(string); ok {
+			upstreamMsg = sanitizeUpstreamError(m, st.PhoneToken)
+		}
+	}
+	switch {
+	case resp.StatusCode == 401 || resp.StatusCode == 403:
+		return nil, 502, fmt.Errorf("phone unauthorized — check token in Settings")
+	case resp.StatusCode == 404:
+		return nil, 404, fmt.Errorf("alert not found on phone")
+	case resp.StatusCode == 429:
+		return nil, 502, fmt.Errorf("phone returned 429 — too many attempts; wait a minute, then try again")
+	case resp.StatusCode != 200:
+		if upstreamMsg != "" {
+			return nil, 502, fmt.Errorf("phone delete failed: %s", upstreamMsg)
+		}
+		return nil, 502, fmt.Errorf("phone delete failed (HTTP %d; needs CybermanWatch v2.3.1+)", resp.StatusCode)
+	}
+	if decodeErr != nil || out == nil {
+		return nil, 502, fmt.Errorf("phone sent a malformed delete response — deletion not confirmed")
+	}
+	okVal, isBool := out["ok"].(bool)
+	deleted, deletedOK := parsePhoneDeleted(out)
+	if !isBool || !okVal {
+		// Explicit ok:false may carry a well-formed partial list,
+		// reported accurately. Missing/non-bool ok confirms
+		// nothing, so nothing is reported deleted.
+		if isBool && deletedOK {
+			if upstreamMsg != "" {
+				return deleted, 502, fmt.Errorf("phone delete failed: %s", upstreamMsg)
+			}
+			return deleted, 502, fmt.Errorf("phone did not confirm deletion")
+		}
+		if upstreamMsg != "" {
+			return nil, 502, fmt.Errorf("phone delete failed: %s", upstreamMsg)
+		}
+		return nil, 502, fmt.Errorf("phone did not confirm deletion")
+	}
+	if !deletedOK {
+		return nil, 502, fmt.Errorf("phone sent a malformed deleted list — deletion not confirmed")
+	}
+	return deleted, 200, nil
+}
+
 // handleCameraAlertDelete: POST /api/camera/alert/delete
 // {source,name,thumbnailName?}. The UI confirms first; this
 // handler validates strictly and deletes the paired set.
@@ -790,33 +1117,13 @@ func (s *server) handleCameraAlertDelete(w http.ResponseWriter, r *http.Request)
 	}
 	switch req.Source {
 	case "phone":
-		// The phone deletes its whole photo+video+thumb set.
-		client, err := s.phoneAlertsClient()
+		// The phone deletes its whole photo+video+thumb set and
+		// must explicitly confirm with ok:true + deleted list.
+		phoneDeleted, status, err := s.deletePhoneAlert(req.Name)
+		deleted = append(deleted, phoneDeleted...)
 		if err != nil {
-			fail(502, err)
+			fail(status, err)
 			return
-		}
-		out, err := client.Do(http.MethodDelete,
-			"/api/camera/alerts/"+url.PathEscape(req.Name), nil)
-		if err != nil {
-			if strings.Contains(err.Error(), "unauthorized") {
-				fail(502, fmt.Errorf("phone unauthorized — check token in Settings"))
-			} else if strings.Contains(err.Error(), "not found") {
-				fail(404, fmt.Errorf("alert not found on phone"))
-			} else {
-				fail(502, fmt.Errorf("phone unreachable or delete unsupported (needs CybermanWatch v2.3.1+)"))
-			}
-			return
-		}
-		if raw, ok := out["deleted"].([]any); ok {
-			for _, v := range raw {
-				if name, ok := v.(string); ok && validAlertName(name) {
-					deleted = append(deleted, name)
-				}
-			}
-		}
-		if len(deleted) == 0 {
-			deleted = files
 		}
 	case "mac", "server":
 		for i, name := range files {
