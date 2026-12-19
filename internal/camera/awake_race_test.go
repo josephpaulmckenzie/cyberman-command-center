@@ -27,6 +27,24 @@ func waitDone(t *testing.T, wg *sync.WaitGroup, what string) {
 	}
 }
 
+// waitArmedIntent blocks until SetArmed records the wanted
+// intent (signaled via armedChangedFn), failing with a
+// diagnostic instead of hanging or polling Status.
+func waitArmedIntent(t *testing.T, ch <-chan bool, want bool, what string) {
+	t.Helper()
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case got := <-ch:
+			if got == want {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("timeout waiting for armed=%v intent (%s)", want, what)
+		}
+	}
+}
+
 // 1. Concurrent arm: exactly one caffeinate started/owned.
 func TestAwakeConcurrentArmSingleStart(t *testing.T) {
 	c := awakeTestCam()
@@ -75,18 +93,20 @@ func TestAwakeDisarmDuringStartupReleases(t *testing.T) {
 		return nil
 	}
 	c.AwakeStop = func() error { stops.Add(1); return nil }
+	// Deterministic intent signal: SetArmed reports each
+	// recorded armed-state update; no Status polling.
+	intent := make(chan bool, 4)
+	c.armedChangedFn = func(on bool) { intent <- on }
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() { defer wg.Done(); c.SetArmed(true) }()
 	<-entered // startup in progress, awakeMu held
+	waitArmedIntent(t, intent, true, "initial arm")
 	go func() { defer wg.Done(); c.SetArmed(false) }()
 	// Disarm intent is recorded under c.mu before reconcile
-	// blocks on awakeMu; wait until it is visible, then let
-	// startup finish. Polling state, not sleep-coordination:
-	// the assertion below holds for either interleaving.
-	for c.Status()["armed"] != false {
-		time.Sleep(time.Millisecond)
-	}
+	// blocks on awakeMu; wait for that signal (bounded), then
+	// let startup finish. The stale arm must then release.
+	waitArmedIntent(t, intent, false, "disarm during startup")
 	close(release)
 	waitDone(t, &wg, "arm/disarm overlap")
 	if c.Status()["awakeHeld"] != false {
@@ -222,4 +242,61 @@ func TestAwakePreviewDoesNotHold(t *testing.T) {
 	}
 	c.SetPreview(false)
 	c.SetLanPreview(false)
+}
+
+// 8. Re-arm during shutdown: the re-arm must not be lost; the
+// awake hold is re-acquired after the blocked stop completes.
+func TestAwakeRearmDuringShutdownReacquires(t *testing.T) {
+	c := awakeTestCam()
+	var starts, stops atomic.Int32
+	c.AwakeStart = func() error { starts.Add(1); return nil }
+	stopEntered := make(chan struct{})
+	releaseStop := make(chan struct{})
+	var stopOnce sync.Once
+	c.AwakeStop = func() error {
+		stops.Add(1)
+		// Block only the first shutdown deterministically.
+		stopOnce.Do(func() {
+			close(stopEntered)
+			<-releaseStop
+		})
+		return nil
+	}
+	intent := make(chan bool, 8)
+	c.armedChangedFn = func(on bool) { intent <- on }
+
+	c.SetArmed(true)
+	waitArmedIntent(t, intent, true, "initial arm")
+	if starts.Load() != 1 || c.Status()["awakeHeld"] != true {
+		t.Fatalf("initial arm starts=%d held=%v, want 1/true",
+			starts.Load(), c.Status()["awakeHeld"])
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); c.SetArmed(false) }()
+	<-stopEntered // shutdown in progress, awakeMu held
+	waitArmedIntent(t, intent, false, "disarm")
+	// Re-arm while shutdown is blocked: intent is recorded,
+	// reconcile blocks on awakeMu behind the stop.
+	go func() { defer wg.Done(); c.SetArmed(true) }()
+	waitArmedIntent(t, intent, true, "re-arm during shutdown")
+	close(releaseStop)
+	waitDone(t, &wg, "disarm/re-arm overlap")
+
+	if c.Status()["armed"] != true || c.Status()["awakeHeld"] != true {
+		t.Fatalf("re-arm lost: %v", c.Status())
+	}
+	if starts.Load() != 2 || stops.Load() != 1 {
+		t.Fatalf("starts=%d stops=%d, want 2/1", starts.Load(), stops.Load())
+	}
+	c.SetArmed(false)
+	waitArmedIntent(t, intent, false, "final disarm")
+	if starts.Load() != 2 || stops.Load() != 2 {
+		t.Fatalf("unbalanced starts=%d stops=%d, want 2/2",
+			starts.Load(), stops.Load())
+	}
+	if c.Status()["awakeHeld"] != false {
+		t.Fatalf("awakeHeld=%v, want false", c.Status()["awakeHeld"])
+	}
 }
