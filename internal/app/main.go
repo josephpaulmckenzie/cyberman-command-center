@@ -325,6 +325,7 @@ func Run() {
 	mux.HandleFunc("/api/ui/maccamera/frame", security.MethodOnly(http.MethodGet, s.handleMacCameraFrame))
 	mux.HandleFunc("/api/ui/maccamera/snapshot", security.MethodOnly(http.MethodPost, s.handleMacCameraSnapshot))
 	mux.HandleFunc("/api/ui/server/status", security.MethodOnly(http.MethodGet, s.handleServerStatus))
+	mux.HandleFunc("/api/ui/server/test", security.MethodOnly(http.MethodPost, s.handleServerTest))
 	mux.HandleFunc("/api/ui/server/files", security.MethodOnly(http.MethodGet, s.handleServerFiles))
 	mux.HandleFunc("/api/ui/server/download", security.MethodOnly(http.MethodGet, s.handleServerDownload))
 	mux.HandleFunc("/api/ui/server/upload", security.MethodOnly(http.MethodPost, s.handleServerUpload))

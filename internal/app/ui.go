@@ -518,16 +518,25 @@ button.segbtn.on{background:var(--teal);color:#04211c;border-color:var(--teal);f
   <label class="fl">Phone IP (Moto G on home Wi-Fi)</label>
   <input id="phoneHost" placeholder="192.168.254.xx">
   <label class="fl">Phone API token</label>
-  <input id="phoneToken" type="password" placeholder="Phone API token (from CybermanWatch Command Center card)">
+  <input id="phoneToken" type="password" autocomplete="off" placeholder="Phone API token (from CybermanWatch Command Center card)">
+  <label class="fl">Phone TLS fingerprint (SHA-256, blank keeps saved)</label>
+  <input id="phoneTlsFingerprint" autocomplete="off" spellcheck="false" placeholder="64 hex characters (colons ok)">
   <label class="fl">Mac agent host (this Mac's Wi-Fi IP; agent does not listen on 127.0.0.1)</label>
   <input id="macHost" placeholder="192.168.254.79">
   <label class="fl">CybermanMac agent token</label>
-  <input id="macToken" type="password" placeholder="CybermanMac agent token">
+  <input id="macToken" type="password" autocomplete="off" placeholder="CybermanMac agent token">
+  <label class="fl">Mac TLS fingerprint (SHA-256, blank keeps saved)</label>
+  <input id="macTlsFingerprint" autocomplete="off" spellcheck="false" placeholder="64 hex characters (colons ok)">
   <label class="fl">CybermanServer IP (iPhone, snapshot saves)</label>
   <input id="serverHost" placeholder="192.168.254.82">
+  <label class="fl">CybermanServer token (v5 pairing)</label>
+  <input id="serverToken" type="password" autocomplete="off" placeholder="CybermanServer token (from the server update output)">
+  <label class="fl">CybermanServer TLS fingerprint (SHA-256, blank keeps saved)</label>
+  <input id="serverTlsFingerprint" autocomplete="off" spellcheck="false" placeholder="64 hex characters (colons ok)">
   <label class="fl">Mac camera device index (0 = FaceTime usually)</label>
   <input id="macCameraDevice" placeholder="0">
   <button class="wide" onclick="saveSettings()"><svg class="ic"><use href="#i-save"/></svg>Save settings</button>
+  <button class="wide" onclick="testServer()">Test CybermanServer</button>
   <div id="setMsg" class="muted"></div>
   <div class="note">Tokens are stored only on this Mac (0600) and never shown back; blank token fields keep the saved ones.</div></div>
  <div class="card" id="card-activity"><h2><svg class="ic"><use href="#i-activity"/></svg>LIVE ACTIVITY</h2>
@@ -728,6 +737,8 @@ async function refresh(){
   if(!$('macCameraDevice').value)$('macCameraDevice').value=s.settings.macCameraDevice;
   $('phoneToken').placeholder=s.settings.phoneTokenSet?'Phone API token (saved — blank keeps it)':'Phone API token (from CybermanWatch Command Center card)';
   $('macToken').placeholder=s.settings.macTokenSet?'CybermanMac agent token (saved — blank keeps it)':'CybermanMac agent token';
+  $('serverToken').placeholder=s.settings.serverTokenSet?'CybermanServer token (saved — blank keeps it)':'CybermanServer token (from the server update output)';
+  for(const k of['phoneTlsFingerprint','macTlsFingerprint','serverTlsFingerprint']){if(document.activeElement!==$(k)&&!$(k).dataset.dirty)$(k).value=s.settings[k]||''}
  }
  pollMacVideo();
  const c=await j('/api/ui/clips');
@@ -750,7 +761,10 @@ async function askSpark(){$('sparkOut').textContent='Asking Spark…';addActivit
 async function fetchMacClip(){const r=await j('/api/ui/mac/clipboard');$('macclip').textContent=r.ok?r.text:('Error: '+r.error);addActivity('clip','Fetched Mac clipboard');refresh()}
 async function setMacClip(){log(await j('/api/ui/mac/clipboard',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:$('clipText').value})}));addActivity('clip','Set Mac clipboard');refresh()}
 function sendPhoneClip(){act('/api/clipboard',{text:$('clipText').value})}
-async function saveSettings(){const r=await j('/api/ui/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phoneHost:$('phoneHost').value,phoneToken:$('phoneToken').value,macHost:$('macHost').value,macToken:$('macToken').value,serverHost:$('serverHost').value,macCameraDevice:parseInt($('macCameraDevice').value||'0',10)||0})});$('setMsg').textContent=r.ok?'Saved.':'Error: '+r.error;if(r.ok)addActivity('settings','Settings saved');$('phoneToken').value='';$('macToken').value='';refresh()}
+for(const k of['phoneTlsFingerprint','macTlsFingerprint','serverTlsFingerprint'])$(k).addEventListener('input',e=>e.target.dataset.dirty='1');
+function validFp(v){const n=v.replace(/[:\s]/g,'');return n===''||/^[0-9a-fA-F]{64}$/.test(n)}
+async function saveSettings(){for(const[k,label]of[['phoneTlsFingerprint','Phone'],['macTlsFingerprint','Mac'],['serverTlsFingerprint','CybermanServer']]){if(!validFp($(k).value)){$('setMsg').textContent='Error: '+label+' TLS fingerprint must be 64 hex characters (colons ok) — check for an extra or missing character. Nothing saved.';return}}const r=await j('/api/ui/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phoneHost:$('phoneHost').value,phoneToken:$('phoneToken').value,phoneTlsFingerprint:$('phoneTlsFingerprint').value,macHost:$('macHost').value,macToken:$('macToken').value,macTlsFingerprint:$('macTlsFingerprint').value,serverHost:$('serverHost').value,serverToken:$('serverToken').value,serverTlsFingerprint:$('serverTlsFingerprint').value,macCameraDevice:parseInt($('macCameraDevice').value||'0',10)||0})});$('setMsg').textContent=r.ok?'Saved.':'Error: '+r.error;if(r.ok){addActivity('settings','Settings saved');for(const k of['phoneTlsFingerprint','macTlsFingerprint','serverTlsFingerprint'])delete $(k).dataset.dirty}$('phoneToken').value='';$('macToken').value='';$('serverToken').value='';refresh()}
+async function testServer(){$('setMsg').textContent='Testing CybermanServer with saved settings…';const r=await j('/api/ui/server/test',{method:'POST'});$('setMsg').textContent=r.ok?('CybermanServer connected'+(r.version!=null?' — v'+r.version:'')+'.'):('CybermanServer test failed: '+(r.error||'unknown error'));if(r.ok)addActivity('settings','CybermanServer test passed');refresh()}
 function reconnectMac(){addActivity('mac','Mac Agent reconnect check');refresh()}
 
 /* CybermanServer (iPhone 7) */
@@ -766,7 +780,7 @@ function renderServer(s){
  $('serverPill').innerHTML=sec.connected?'<span class="pillok">Connected</span>':'<span class="pilloff">Not connected</span>';
  const host=s.settings&&s.settings.serverHost?s.settings.serverHost:'';
  const port=s.settings&&s.settings.serverPort?s.settings.serverPort:8000;
- if(host){$('serverDashLink').href='http://'+host+':'+port+'/';$('serverLightsLink').href='http://'+host+':'+port+'/lights/'}
+ if(host){const scheme=s.settings&&s.settings.serverTlsFingerprint?'https':'http';$('serverDashLink').href=scheme+'://'+host+':'+port+'/';$('serverLightsLink').href=scheme+'://'+host+':'+port+'/lights/'}
  if(sec.connected&&d){
   const st=d.storage||{};
   $('serverKv').innerHTML=kv([
