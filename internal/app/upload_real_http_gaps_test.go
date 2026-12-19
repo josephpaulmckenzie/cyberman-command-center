@@ -15,6 +15,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -30,9 +31,16 @@ import (
 // itself never allocates the file.
 func streamMultipartUpload(t *testing.T, url string, size int64) (int, string, bool) {
 	t.Helper()
+	// Bounded request context: a blocked upload fails the test
+	// instead of hanging it, and cancellation unblocks the
+	// transport's pipe reads.
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
 	pr, pw := io.Pipe()
 	mw := multipart.NewWriter(pw)
+	writerDone := make(chan struct{})
 	go func() {
+		defer close(writerDone)
 		fw, err := mw.CreateFormFile("file", "big.bin")
 		if err == nil {
 			_, err = io.CopyN(fw, zeroReader{}, size)
@@ -42,8 +50,21 @@ func streamMultipartUpload(t *testing.T, url string, size int64) (int, string, b
 		}
 		_ = pw.CloseWithError(err)
 	}()
-	req, err := http.NewRequest(http.MethodPost, url, pr)
+	// joinWriter closes the pipe reader (unblocking a writer
+	// stuck writing after an early/failed response) and proves
+	// the writer goroutine terminated, on every exit path.
+	joinWriter := func() {
+		t.Helper()
+		_ = pr.Close()
+		select {
+		case <-writerDone:
+		case <-time.After(uploadTestDeadline):
+			t.Fatal("streamMultipartUpload: writer goroutine blocked after pipe close")
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, pr)
 	if err != nil {
+		joinWriter()
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
@@ -67,12 +88,23 @@ func streamMultipartUpload(t *testing.T, url string, size int64) (int, string, b
 	}()
 	select {
 	case res := <-done:
+		// Success or failure: close the pipe and join the
+		// writer so it can never outlive this helper blocked
+		// on a write nobody is reading.
+		joinWriter()
 		if res.err != nil {
 			t.Fatalf("upload client: %v", res.err)
 		}
 		return res.code, res.body, res.close
-	case <-time.After(60 * time.Second):
-		t.Fatal("upload did not complete within 60s (blocked producer?)")
+	case <-ctx.Done():
+		cancel() // interrupt the transport
+		joinWriter()
+		select {
+		case <-done: // client goroutine exited too
+		case <-time.After(uploadTestDeadline):
+			t.Fatal("streamMultipartUpload: client goroutine blocked after cancel")
+		}
+		t.Fatalf("upload did not complete within 60s (blocked producer?): %v", ctx.Err())
 		return 0, "", false
 	}
 }
