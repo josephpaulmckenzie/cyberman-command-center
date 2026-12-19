@@ -976,36 +976,78 @@ func sanitizeUpstreamError(msg, token string) string {
 	return msg
 }
 
-// parsePhoneDeleted strictly validates the phone's "deleted"
-// field: a non-empty array of valid alert names. Anything else
-// is malformed and must never be reported as deleted.
-func parsePhoneDeleted(out map[string]any) ([]string, bool) {
-	raw, ok := out["deleted"].([]any)
-	if !ok || len(raw) == 0 {
-		return nil, false
+// relatedAlertNames returns every filename belonging to the same
+// alert as name, using CybermanWatch's actual pairing rule
+// (alertDeleteNames): same stem photo/video/thumbnail variants,
+// whichever member was requested. Nothing else is related — a
+// similar name or matching extension is not enough.
+func relatedAlertNames(name string) map[string]bool {
+	stem := strings.TrimSuffix(name, filepath.Ext(name))
+	if strings.HasSuffix(strings.ToLower(stem), "-thumb") {
+		stem = stem[:len(stem)-len("-thumb")]
 	}
-	deleted := []string{}
+	related := map[string]bool{}
+	if stem == "" {
+		return related
+	}
+	for _, cand := range []string{
+		stem + ".jpg", stem + ".jpeg", stem + ".mp4",
+		stem + "-thumb.jpg", stem + "-thumb.jpeg",
+	} {
+		related[cand] = true
+	}
+	return related
+}
+
+// parsePhoneDeleted strictly validates the phone's "deleted"
+// field against the requested alert: a non-empty array of valid
+// alert names (duplicates deduplicated), partitioned into names
+// related to the requested alert and unrelated names. Malformed
+// structure/names return ok=false and confirm nothing.
+func parsePhoneDeleted(out map[string]any, requested string) (related, unrelated []string, ok bool) {
+	raw, isArray := out["deleted"].([]any)
+	if !isArray || len(raw) == 0 {
+		return nil, nil, false
+	}
+	allowed := relatedAlertNames(requested)
 	seen := map[string]bool{}
 	for _, v := range raw {
-		name, ok := v.(string)
-		if !ok || !validAlertName(name) {
-			return nil, false
+		name, isString := v.(string)
+		if !isString || !validAlertName(name) {
+			return nil, nil, false
 		}
-		if !seen[name] {
-			seen[name] = true
-			deleted = append(deleted, name)
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		if allowed[name] {
+			related = append(related, name)
+		} else {
+			unrelated = append(unrelated, name)
 		}
 	}
-	return deleted, true
+	return related, unrelated, true
+}
+
+func containsName(names []string, want string) bool {
+	for _, n := range names {
+		if n == want {
+			return true
+		}
+	}
+	return false
 }
 
 // deletePhoneAlert calls CybermanWatch
 // DELETE /api/camera/alerts/<name> (token + pinned TLS) and
 // requires an explicit application-level success: HTTP 200 with
-// ok:true and a well-formed deleted list. Missing/false ok,
-// malformed JSON, or a malformed deleted field are failures and
-// report nothing deleted (except a well-formed partial list on
-// an explicit ok:false). Returns (deleted, httpStatus, err).
+// ok:true and a well-formed deleted list containing the
+// requested filename and only its legitimate paired
+// photo/video/thumbnail names. Missing/false ok, malformed
+// JSON/deleted field, a missing requested name, or unrelated
+// filenames are failures; unrelated names are never reported
+// (a well-formed related partial list on explicit ok:false is
+// reported accurately). Returns (deleted, httpStatus, err).
 func (s *server) deletePhoneAlert(name string) ([]string, int, error) {
 	st := s.settings.Get()
 	host := strings.TrimSpace(st.PhoneHost)
@@ -1058,6 +1100,19 @@ func (s *server) deletePhoneAlert(name string) ([]string, int, error) {
 	case resp.StatusCode == 429:
 		return nil, 502, fmt.Errorf("phone returned 429 — too many attempts; wait a minute, then try again")
 	case resp.StatusCode != 200:
+		// CybermanWatch reports partial deletion as HTTP 500 with
+		// ok:false + deleted list; report only confirmed files
+		// related to the requested alert.
+		if decodeErr == nil && out != nil {
+			if okVal, isBool := out["ok"].(bool); isBool && !okVal {
+				if related, _, deletedOK := parsePhoneDeleted(out, name); deletedOK && len(related) > 0 {
+					if upstreamMsg != "" {
+						return related, 502, fmt.Errorf("phone delete failed: %s", upstreamMsg)
+					}
+					return related, 502, fmt.Errorf("phone did not confirm deletion")
+				}
+			}
+		}
 		if upstreamMsg != "" {
 			return nil, 502, fmt.Errorf("phone delete failed: %s", upstreamMsg)
 		}
@@ -1067,16 +1122,16 @@ func (s *server) deletePhoneAlert(name string) ([]string, int, error) {
 		return nil, 502, fmt.Errorf("phone sent a malformed delete response — deletion not confirmed")
 	}
 	okVal, isBool := out["ok"].(bool)
-	deleted, deletedOK := parsePhoneDeleted(out)
+	related, unrelated, deletedOK := parsePhoneDeleted(out, name)
 	if !isBool || !okVal {
-		// Explicit ok:false may carry a well-formed partial list,
-		// reported accurately. Missing/non-bool ok confirms
-		// nothing, so nothing is reported deleted.
-		if isBool && deletedOK {
+		// Explicit ok:false may carry a well-formed partial list;
+		// report only confirmed files related to this alert.
+		// Missing/non-bool ok confirms nothing.
+		if isBool && deletedOK && len(related) > 0 {
 			if upstreamMsg != "" {
-				return deleted, 502, fmt.Errorf("phone delete failed: %s", upstreamMsg)
+				return related, 502, fmt.Errorf("phone delete failed: %s", upstreamMsg)
 			}
-			return deleted, 502, fmt.Errorf("phone did not confirm deletion")
+			return related, 502, fmt.Errorf("phone did not confirm deletion")
 		}
 		if upstreamMsg != "" {
 			return nil, 502, fmt.Errorf("phone delete failed: %s", upstreamMsg)
@@ -1086,7 +1141,15 @@ func (s *server) deletePhoneAlert(name string) ([]string, int, error) {
 	if !deletedOK {
 		return nil, 502, fmt.Errorf("phone sent a malformed deleted list — deletion not confirmed")
 	}
-	return deleted, 200, nil
+	if len(unrelated) > 0 {
+		// Phone claims files outside this alert were deleted;
+		// never report those, and do not call this a success.
+		return related, 502, fmt.Errorf("phone reported deleting unrelated files — deletion not confirmed")
+	}
+	if !containsName(related, name) {
+		return related, 502, fmt.Errorf("phone did not confirm deleting %s", name)
+	}
+	return related, 200, nil
 }
 
 // handleCameraAlertDelete: POST /api/camera/alert/delete
