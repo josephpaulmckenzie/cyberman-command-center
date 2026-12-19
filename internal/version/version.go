@@ -3,4 +3,4 @@
 // and bumps it here.
 package version
 
-const Version = "1.10.6"
+const Version = "1.10.7"
