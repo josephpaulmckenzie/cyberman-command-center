@@ -557,8 +557,8 @@ button.segbtn.on{background:var(--teal);color:#04211c;border-color:var(--teal);f
  <div class="card" id="card-server"><h2><svg class="ic"><use href="#i-server"/></svg>CYBERMANSERVER<span class="sp"></span><span id="serverPill"></span></h2>
   <div class="kv" id="serverKv"><b>Status</b><span class="muted">Checking…</span></div>
   <div class="btnrow" style="margin-top:12px">
-   <a class="save" id="serverDashLink" href="/api/ui/server/proxy/" target="_blank" rel="noopener">Open dashboard</a>
-   <a class="save" id="serverLightsLink" href="/api/ui/server/proxy/lights/" target="_blank" rel="noopener">Open lights</a>
+   <a class="save" id="serverDashLink" href="#" target="_blank" rel="noopener">Open dashboard</a>
+   <a class="save" id="serverLightsLink" href="#" target="_blank" rel="noopener">Open lights</a>
    <button onclick="refreshServer()">Refresh</button>
   </div>
   <div class="note">CybermanServer lives on the iPhone 7 — always-on even when this Mac sleeps. This card just controls it from here.</div></div>
@@ -790,8 +790,12 @@ function renderServer(s){
  $('serverPill').innerHTML=sec.connected?'<span class="pillok">Connected</span>':'<span class="pilloff">Not connected</span>';
  const host=s.settings&&s.settings.serverHost?s.settings.serverHost:'';
  const port=s.settings&&s.settings.serverPort?s.settings.serverPort:8000;
- /* dashboard/lights links stay on the authenticated proxy route;
-    the browser never sees the CybermanServer token */
+ /* dashboard/lights open on the isolated proxy origin (separate
+    loopback port from status), never this privileged origin and
+    never direct to the iPhone; token stays server-side */
+ const po=/^http:\/\/127\.0\.0\.1:\d+$/.test(s.serverProxyOrigin||'')?s.serverProxyOrigin:'';
+ $('serverDashLink').href=po?po+'/':'#';
+ $('serverLightsLink').href=po?po+'/lights/':'#';
  if(sec.connected&&d){
   const st=d.storage||{};
   $('serverKv').innerHTML=kv([

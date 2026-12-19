@@ -1,16 +1,21 @@
 package app
 
-// Authenticated browser proxy for CybermanServer dashboard/lights.
+// Authenticated browser proxy for CybermanServer dashboard/lights,
+// served ONLY from a dedicated loopback listener on its own
+// ephemeral port (separate browser origin from the privileged
+// Command Center dashboard — see proxy_isolation.go). Upstream HTML
+// therefore never executes with the dashboard origin and cannot
+// reach settings/device APIs, which are not registered here.
 //
 // Browser navigation cannot attach an Authorization header, so the
-// dashboard links here instead of directly to CybermanServer. This
-// handler attaches the saved serverToken server-side (never sent to
-// the browser) and forwards ONLY an allowlist of CybermanServer
-// paths/methods to the configured host/port, honoring the saved TLS
-// fingerprint pin. It is not an open proxy: no caller-supplied host,
-// scheme, or arbitrary path is ever honored, redirects are not
-// followed, and only allowlisted relative redirect targets are
-// rewritten back through this prefix.
+// dashboard links to the isolated origin instead of directly to
+// CybermanServer. This handler attaches the saved serverToken
+// server-side (never sent to the browser) and forwards ONLY an
+// allowlist of CybermanServer paths/methods to the configured
+// host/port, honoring the saved TLS fingerprint pin. It is not an
+// open proxy: no caller-supplied host, scheme, or arbitrary path is
+// ever honored, redirects are not followed, and only allowlisted
+// relative redirect targets are passed through.
 
 import (
 	"bytes"
@@ -24,9 +29,17 @@ import (
 )
 
 const (
-	serverProxyPrefix = "/api/ui/server/proxy"
-	serverHTMLCap     = 2 << 20
-	serverProxySmall  = 64 << 10
+	serverHTMLCap    = 2 << 20
+	serverProxySmall = 64 << 10
+	// CSP for proxied pages: current CybermanServer pages use only
+	// inline CSS + data-URI icons, no scripts. Even if upstream
+	// adds inline script, connect/form/img/frame are pinned to
+	// this isolated origin, so it cannot call the privileged
+	// dashboard origin; frame-ancestors/object/base are denied.
+	proxyCSP = "default-src 'none'; script-src 'unsafe-inline'; " +
+		"style-src 'unsafe-inline'; img-src 'self' data:; " +
+		"connect-src 'self'; form-action 'self'; " +
+		"frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
 )
 
 // proxyTarget validates method+path+query against the CybermanServer
@@ -76,8 +89,16 @@ func proxyTarget(method, p string, q url.Values) string {
 }
 
 func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
-	upPath := strings.TrimPrefix(r.URL.Path, serverProxyPrefix)
-	target := proxyTarget(r.Method, upPath, r.URL.Query())
+	// Encoded traversal (%2e, %2f, %5c) is refused outright; the
+	// decoded path is then allowlisted segment by segment.
+	if rp := strings.ToLower(r.URL.RawPath); strings.Contains(rp, "%2e") ||
+		strings.Contains(rp, "%2f") || strings.Contains(rp, "%5c") ||
+		strings.Contains(rp, "%00") {
+		writeJSON(w, http.StatusNotFound, map[string]any{
+			"ok": false, "error": "path not allowed"})
+		return
+	}
+	target := proxyTarget(r.Method, r.URL.Path, r.URL.Query())
 	if target == "" {
 		writeJSON(w, http.StatusNotFound, map[string]any{
 			"ok": false, "error": "path not allowed"})
@@ -169,7 +190,7 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 		loc := resp.Header.Get("Location")
 		if u, err := url.Parse(loc); err == nil && u.Host == "" &&
 			u.Scheme == "" && proxyTarget(http.MethodGet, u.Path, u.Query()) != "" {
-			rewritten := serverProxyPrefix + u.Path
+			rewritten := u.Path
 			if u.RawQuery != "" {
 				rewritten += "?" + u.RawQuery
 			}
@@ -199,13 +220,24 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 			"ok": false, "error": "CybermanServer response too large to proxy"})
 		return
 	}
-	if ctype != "" {
-		w.Header().Set("Content-Type", ctype)
+	if ctype == "" {
+		ctype = "application/octet-stream"
 	}
-	if cd := resp.Header.Get("Content-Disposition"); cd != "" &&
-		strings.HasPrefix(target, "/files/") {
-		w.Header().Set("Content-Disposition", cd)
+	w.Header().Set("Content-Type", ctype)
+	if strings.HasPrefix(target, "/files/") && target != "/files/" {
+		// Rebuild disposition from the sanitized name; never
+		// forward an upstream header verbatim (injection).
+		name := sanitizeServerFilename(strings.TrimPrefix(target, "/files/"))
+		w.Header().Set("Content-Disposition",
+			fmt.Sprintf("attachment; filename*=UTF-8''%s", url.PathEscape(name)))
 	}
+	// Upstream Set-Cookie is deliberately never forwarded: no
+	// cookie crosses into (or out of) the isolated origin.
+	w.Header().Set("Content-Security-Policy", proxyCSP)
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 
@@ -216,23 +248,17 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 				"error": "CybermanServer page too large to proxy"})
 			return
 		}
-		// Rewrite absolute same-server links/forms back through the
-		// proxy so navigation stays authenticated. Data URIs and
-		// external URLs do not match these prefixes.
+		// Absolute same-server links/forms already resolve on
+		// this isolated origin, so they stay authenticated with
+		// no rewriting. The v5 login/logout flow is not proxied
+		// (auth is handled server-side); neutralize those form
+		// targets if present. CSP form-action 'self' additionally
+		// blocks any form aimed at the privileged origin.
 		html := string(data)
-		for _, attr := range []string{"href", "action"} {
-			for _, quote := range []string{`"`, "'"} {
-				html = strings.ReplaceAll(html,
-					attr+"="+quote+"/",
-					attr+"="+quote+serverProxyPrefix+"/")
-			}
+		for _, q := range []string{`"`, "'"} {
+			html = strings.ReplaceAll(html, "action="+q+"/logout"+q, "action="+q+"#"+q)
+			html = strings.ReplaceAll(html, "action="+q+"/login"+q, "action="+q+"#"+q)
 		}
-		// The v5 logout/login flow is not proxied (auth is handled
-		// here); neutralize those form targets if present.
-		html = strings.ReplaceAll(html,
-			`action="`+serverProxyPrefix+`/logout"`, `action="#"`)
-		html = strings.ReplaceAll(html,
-			`action="`+serverProxyPrefix+`/login"`, `action="#"`)
 		w.WriteHeader(resp.StatusCode)
 		_, _ = io.WriteString(w, html)
 		return

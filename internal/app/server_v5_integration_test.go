@@ -131,10 +131,10 @@ func TestCybermanServerV5PairingEndToEnd(t *testing.T) {
 	// Browser proxy: dashboard + lights + form POST, links rewritten,
 	// token nowhere in browser-visible output.
 	for _, tc := range []struct{ method, path, body, ct, want string }{
-		{"GET", "/api/ui/server/proxy/", "", "", `href="/api/ui/server/proxy/lights/"`},
-		{"GET", "/api/ui/server/proxy/lights/", "", "", `action="/api/ui/server/proxy/lights/"`},
-		{"POST", "/api/ui/server/proxy/lights/", "action=on", "application/x-www-form-urlencoded", "lights updated"},
-		{"GET", "/api/ui/server/proxy/files/snap-1.jpg", "", "", "jpeg"},
+		{"GET", "/", "", "", `href="/lights/"`},
+		{"GET", "/lights/", "", "", `action="/lights/"`},
+		{"POST", "/lights/", "action=on", "application/x-www-form-urlencoded", "lights updated"},
+		{"GET", "/files/snap-1.jpg", "", "", "jpeg"},
 	} {
 		rec = httptest.NewRecorder()
 		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
@@ -207,14 +207,14 @@ func TestCybermanServerV5Negative(t *testing.T) {
 	// tokens, wrong methods all refused before any upstream call.
 	s = v5Server(t, srv, "v5-secret-token", "")
 	for _, tc := range []struct{ method, path string }{
-		{"GET", "/api/ui/server/proxy/login"},
-		{"POST", "/api/ui/server/proxy/logout"},
-		{"GET", "/api/ui/server/proxy/files/../api/status"},
-		{"GET", "/api/ui/server/proxy//evil.example/x"},
-		{"GET", "/api/ui/server/proxy/api/status?token=v5-secret-token"},
-		{"DELETE", "/api/ui/server/proxy/lights/"},
-		{"GET", "/api/ui/server/proxy/admin"},
-		{"POST", "/api/ui/server/proxy/api/status"},
+		{"GET", "/login"},
+		{"POST", "/logout"},
+		{"GET", "/files/../api/status"},
+		{"GET", "//evil.example/x"},
+		{"GET", "/api/status?token=v5-secret-token"},
+		{"DELETE", "/lights/"},
+		{"GET", "/admin"},
+		{"POST", "/api/status"},
 	} {
 		rec := httptest.NewRecorder()
 		s.handleServerProxy(rec, httptest.NewRequest(tc.method, tc.path, nil))
@@ -267,17 +267,18 @@ func TestSaveSettingsPreservesCredentialsOnFailure(t *testing.T) {
 	if strings.Count(fn, ".value=''") != 3 {
 		t.Fatal("expected exactly the three credential clears, on success only")
 	}
-	// Dashboard links use the authenticated proxy, never direct.
+	// Dashboard links use the isolated proxy origin, never direct/privileged.
 	for _, want := range []string{
-		`href="/api/ui/server/proxy/"`, `href="/api/ui/server/proxy/lights/"`,
+		"serverProxyOrigin", "po+'/lights/'",
 		"Legacy HTTP (unencrypted)", "never downgrades to HTTP",
 	} {
 		if !strings.Contains(uiHTML, want) {
 			t.Fatalf("uiHTML missing %q", want)
 		}
 	}
-	if strings.Contains(uiHTML, "serverDashLink').href=scheme") {
-		t.Fatal("direct server dashboard link still present")
+	if strings.Contains(uiHTML, "serverDashLink').href=scheme") ||
+		strings.Contains(uiHTML, "/api/ui/server/proxy") {
+		t.Fatal("direct/privileged-origin server dashboard link still present")
 	}
 }
 

@@ -26,7 +26,7 @@ func TestDashboardPairingSettingsFields(t *testing.T) {
 		`macTlsFingerprint:$('macTlsFingerprint').value`,
 		`$('serverToken').value=''`,
 		`serverTokenSet`, `64 hex characters`,
-		`href="/api/ui/server/proxy/"`,
+		"serverProxyOrigin",
 	} {
 		if !strings.Contains(uiHTML, want) {
 			t.Fatalf("uiHTML missing %q", want)
