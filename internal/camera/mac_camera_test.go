@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -328,5 +329,79 @@ func TestMacSensitivityThresholds(t *testing.T) {
 	prev, cur = moved(0.10, 50)
 	if !isMotionWith(prev, cur, "low") {
 		t.Fatal("10%/50 grid: want low=true")
+	}
+}
+
+// P1 regression: disarming while device enumeration is paused
+// must invalidate the pending startup so ffmpeg never launches.
+func TestDisarmDuringEnumerationNeverLaunches(t *testing.T) {
+	cam := New()
+	cam.AwakeStart = func() error { return nil }
+	cam.AwakeStop = func() {}
+	cam.findFFmpegFn = func() string { return "/fake/ffmpeg" }
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	cam.enumerateFn = func(string) []videoDevice {
+		close(entered)
+		<-release // deterministic barrier, no sleeps
+		return []videoDevice{{Index: 0, Name: "FaceTime"}}
+	}
+	launched := make(chan int, 1)
+	cam.launchCaptureFn = func(_ string, _ int, gen int) { launched <- gen }
+
+	armDone := make(chan string, 1)
+	go func() { armDone <- cam.SetArmed(true) }()
+	<-entered // enumeration in progress, startup pending
+
+	cam.SetArmed(false) // disarm mid-enumeration
+	close(release)
+	if errText := <-armDone; errText != "" {
+		t.Fatalf("arm returned error text %q", errText)
+	}
+	select {
+	case gen := <-launched:
+		t.Fatalf("ffmpeg launched (gen %d) after disarm during enumeration", gen)
+	default:
+	}
+	st := cam.Status()
+	if st["armed"] != false || st["running"] != false || st["starting"] != false {
+		t.Fatalf("final state must be disarmed/stopped: %v", st)
+	}
+}
+
+// Concurrent reconciles during a pending startup must not launch
+// duplicate captures; a wanted startup launches exactly once.
+func TestConcurrentReconcileSingleLaunch(t *testing.T) {
+	cam := New()
+	cam.AwakeStart = func() error { return nil }
+	cam.AwakeStop = func() {}
+	cam.findFFmpegFn = func() string { return "/fake/ffmpeg" }
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	cam.enumerateFn = func(string) []videoDevice {
+		once.Do(func() { close(entered) })
+		<-release
+		return []videoDevice{{Index: 0, Name: "FaceTime"}}
+	}
+	launches := 0
+	var mu sync.Mutex
+	cam.launchCaptureFn = func(_ string, _ int, _ int) {
+		mu.Lock()
+		launches++
+		mu.Unlock()
+	}
+	done := make(chan struct{})
+	go func() { cam.SetArmed(true); close(done) }()
+	<-entered
+	// Extra reconciles while startup is pending: no duplicates.
+	cam.SetPreview(true)
+	cam.reconcile()
+	close(release)
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	if launches != 1 {
+		t.Fatalf("launches = %d, want exactly 1", launches)
 	}
 }

@@ -404,3 +404,19 @@ mode per peer).
 - **Settings save fails:** entered credentials stay in the form so
   you can fix and retry; they are cleared only after a confirmed
   successful save. Blank credential fields never erase saved ones.
+
+### Reliability: camera lifecycle + status polling
+
+- Mac camera startup is claimed before device enumeration; disarming
+  during enumeration invalidates the pending startup, so ffmpeg can
+  never launch after all camera modes are off. Concurrent reconciles
+  cannot start duplicate captures.
+- Dashboard status sources (phone, Mac agent, CybermanServer) are
+  collected concurrently under one 6-second deadline with bounded
+  Mac-address probing; an offline device returns a partial "timed
+  out" section instead of stalling the whole dashboard. The browser
+  refresh never overlaps itself and stale responses cannot overwrite
+  newer state.
+- All peer URLs (phone, Mac agent, CybermanServer, alert/upload
+  paths) share one host/port constructor, so IPv4, hostnames, and
+  bracketed or unbracketed IPv6 hosts all produce valid URLs.

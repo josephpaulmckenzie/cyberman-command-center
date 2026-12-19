@@ -34,11 +34,11 @@ func (s *server) uploadToServer(name string, data []byte) error {
 		return err
 	}
 	_ = mw.Close()
-	scheme := "http"
-	if strings.TrimSpace(st.ServerTLSFingerprint) != "" {
-		scheme = "https"
+	base, err := s.serverBase()
+	if err != nil {
+		return err
 	}
-	url := fmt.Sprintf("%s://%s:%d/files/upload", scheme, st.ServerHost, st.ServerPort)
+	url := base + "/files/upload"
 	timeout := 15 * time.Second
 	if strings.HasSuffix(strings.ToLower(name), ".mp4") || len(data) > 1<<20 {
 		timeout = 60 * time.Second
