@@ -75,12 +75,19 @@ func (s *server) serverGetJSON(p string) (map[string]any, error) {
 	s.addServerAuth(req)
 	resp, err := client.Do(req)
 	if err != nil {
+		if strings.Contains(err.Error(), "certificate fingerprint mismatch") ||
+			strings.Contains(err.Error(), "server presented no certificate") {
+			return nil, fmt.Errorf("CybermanServer TLS fingerprint mismatch — the certificate does not match the saved serverTlsFingerprint; re-pair with the fingerprint from the server update output")
+		}
 		return nil, fmt.Errorf("%s", serverOfflineMsg)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			return nil, fmt.Errorf("CybermanServer returned %d for %s — check serverToken in config", resp.StatusCode, p)
+			return nil, fmt.Errorf("CybermanServer returned %d for %s — token rejected; paste the current serverToken (CybermanServer token) in Settings and Save", resp.StatusCode, p)
+		}
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return nil, fmt.Errorf("CybermanServer returned 429 for %s — too many wrong-token attempts; wait a minute, then test again", p)
 		}
 		return nil, fmt.Errorf("CybermanServer returned %d for %s", resp.StatusCode, p)
 	}
@@ -102,6 +109,18 @@ func (s *server) serverSection() apiclient.Section {
 func (s *server) handleServerStatus(w http.ResponseWriter, r *http.Request) {
 	sec := s.serverSection()
 	writeJSON(w, 200, map[string]any{"ok": sec.Connected, "server": sec})
+}
+
+// handleServerTest backs the Settings "Test CybermanServer"
+// button: saved settings only, reports connected + version or the
+// exact failure (401 token, fingerprint mismatch, unreachable).
+func (s *server) handleServerTest(w http.ResponseWriter, r *http.Request) {
+	data, err := s.serverGetJSON("/api/status")
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "version": data["version"]})
 }
 
 func (s *server) handleServerFiles(w http.ResponseWriter, r *http.Request) {
