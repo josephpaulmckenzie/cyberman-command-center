@@ -34,18 +34,20 @@ import (
 )
 
 type server struct {
-	settings       *config.Store
-	clips          *clipboard.Store
-	macCam         *camera.Camera
-	lyrics         *music.LyricsClient
-	artwork        *music.ArtworkClient
-	alertsDir      string        // snapshots dir override (tests); "" = ~/.cyberman-command-center/snapshots
-	videoRun       osaRunner     // osascript runner override (tests); nil = real osascript
-	videoGOOS      string        // GOOS override (tests); "" = runtime.GOOS
-	videoPollSleep func()        // poll delay override (tests); nil = 100ms
-	lanFingerprint string        // SHA-256 pin of the LAN TLS cert ("" until Run loads it)
-	proxy          *proxyState   // isolated CybermanServer proxy origin (proxy_isolation.go)
-	statusTimeout  time.Duration // overall /api/ui/status deadline (tests shorten); 0 = defaultStatusTimeout
+	settings         *config.Store
+	clips            *clipboard.Store
+	macCam           *camera.Camera
+	lyrics           *music.LyricsClient
+	artwork          *music.ArtworkClient
+	alertsDir        string        // snapshots dir override (tests); "" = ~/.cyberman-command-center/snapshots
+	videoRun         osaRunner     // osascript runner override (tests); nil = real osascript
+	videoGOOS        string        // GOOS override (tests); "" = runtime.GOOS
+	videoPollSleep   func()        // poll delay override (tests); nil = 100ms
+	lanFingerprint   string        // SHA-256 pin of the LAN TLS cert ("" until Run loads it)
+	proxy            *proxyState   // isolated CybermanServer proxy origin (proxy_isolation.go)
+	statusTimeout    time.Duration // overall /api/ui/status deadline (tests shorten); 0 = defaultStatusTimeout
+	downloadGate     *downloadGate // shared large-download memory budget (download_integrity.go)
+	downloadGateOnce sync.Once
 }
 
 func (s *server) phoneClient() *apiclient.Client {

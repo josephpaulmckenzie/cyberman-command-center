@@ -11,6 +11,7 @@ import (
 	"context"
 	"cyberman-command-center/internal/apiclient"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -19,6 +20,7 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -185,8 +187,17 @@ func (s *server) handleServerDownload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
+	capBytes := int64(serverFileCap)
+	if thumb {
+		capBytes = serverThumbCap
+	}
+	release, ok := s.acquireDownloadBudget(w, r, capBytes)
+	if !ok {
+		return
+	}
+	defer release()
 	client := apiclient.PinnedHTTPClient(30*time.Second, s.settings.Get().ServerTLSFingerprint)
-	req, err := http.NewRequest(http.MethodGet, base+"/files/"+url.PathEscape(name), nil)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, base+"/files/"+url.PathEscape(name), nil)
 	if err != nil {
 		writeJSON(w, 502, map[string]any{"ok": false, "error": serverOfflineMsg})
 		return
@@ -202,12 +213,16 @@ func (s *server) handleServerDownload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, resp.StatusCode, map[string]any{"ok": false, "error": fmt.Sprintf("CybermanServer returned %d", resp.StatusCode)})
 		return
 	}
-	capBytes := int64(serverFileCap)
-	if thumb {
-		capBytes = serverThumbCap
-	}
-	if resp.ContentLength > capBytes {
-		writeJSON(w, 413, map[string]any{"ok": false, "error": "file too large to proxy"})
+	// Verify the complete body before committing success
+	// headers: oversized, truncated, or interrupted upstream
+	// responses are errors, never partial "successful" files.
+	data, err := readVerifiedBody(resp, capBytes)
+	if err != nil {
+		if errors.Is(err, errBodyTooLarge) {
+			writeJSON(w, 413, map[string]any{"ok": false, "error": "file too large to proxy"})
+		} else {
+			writeJSON(w, 502, map[string]any{"ok": false, "error": "CybermanServer response was incomplete; download not delivered"})
+		}
 		return
 	}
 	ctype := mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
@@ -220,8 +235,9 @@ func (s *server) handleServerDownload(w http.ResponseWriter, r *http.Request) {
 		disposition = "inline"
 	}
 	w.Header().Set("Content-Disposition", fmt.Sprintf("%s; filename*=UTF-8''%s", disposition, url.PathEscape(name)))
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.WriteHeader(200)
-	_, _ = io.Copy(w, io.LimitReader(resp.Body, capBytes))
+	_, _ = w.Write(data)
 }
 
 // handleServerUpload accepts one multipart file (field "file", capped)
@@ -231,6 +247,11 @@ func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 405, map[string]any{"ok": false, "error": "POST only"})
 		return
 	}
+	release, ok := s.acquireDownloadBudget(w, r, serverFileCap)
+	if !ok {
+		return
+	}
+	defer release()
 	r.Body = http.MaxBytesReader(w, r.Body, serverFileCap+(1<<20))
 	file, header, err := r.FormFile("file")
 	if err != nil {

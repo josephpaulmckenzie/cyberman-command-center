@@ -20,6 +20,7 @@ package app
 import (
 	"bytes"
 	"cyberman-command-center/internal/apiclient"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -141,6 +142,13 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if target == "/files/upload" {
+			release, ok := s.acquireDownloadBudget(w, r, serverFileCap)
+			if !ok {
+				return
+			}
+			defer release()
+		}
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, capBytes))
 		if err != nil {
 			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
@@ -149,14 +157,25 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 		}
 		body = bytes.NewReader(data)
 	}
+	capBytes := int64(serverHTMLCap)
 	if strings.HasPrefix(target, "/files/") && target != "/files/" {
 		timeout = 60 * time.Second
+		capBytes = serverFileCap
+	}
+	// Large-download budget before any upstream allocation;
+	// small HTML/JSON responses are exempt inside the gate.
+	if r.Method != http.MethodHead {
+		release, ok := s.acquireDownloadBudget(w, r, capBytes)
+		if !ok {
+			return
+		}
+		defer release()
 	}
 	upstream := base + target
 	if r.URL.Query().Get("setup") == "1" {
 		upstream += "?setup=1"
 	}
-	req, err := http.NewRequest(r.Method, upstream, body)
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, upstream, body)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{
 			"ok": false, "error": serverOfflineMsg})
@@ -210,10 +229,6 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	capBytes := int64(serverHTMLCap)
-	if strings.HasPrefix(target, "/files/") && target != "/files/" {
-		capBytes = serverFileCap
-	}
 	writeServerProxyResponse(w, r, resp, target, capBytes)
 }
 
@@ -239,23 +254,15 @@ func writeServerProxyResponse(w http.ResponseWriter, r *http.Request,
 	var data []byte
 	if r.Method != http.MethodHead {
 		var err error
-		data, err = io.ReadAll(io.LimitReader(resp.Body, capBytes+1))
+		data, err = readVerifiedBody(resp, capBytes)
 		if err != nil {
-			// Interrupted/incomplete upstream read (includes a
-			// body shorter than its Content-Length, which the
-			// transport surfaces as unexpected EOF).
-			writeJSON(w, http.StatusBadGateway, map[string]any{
-				"ok": false, "error": "CybermanServer response was incomplete; download not delivered"})
-			return
-		}
-		if int64(len(data)) > capBytes {
-			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
-				"ok": false, "error": "CybermanServer response too large to proxy"})
-			return
-		}
-		if resp.ContentLength >= 0 && int64(len(data)) != resp.ContentLength {
-			writeJSON(w, http.StatusBadGateway, map[string]any{
-				"ok": false, "error": "CybermanServer response was incomplete; download not delivered"})
+			if errors.Is(err, errBodyTooLarge) {
+				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
+					"ok": false, "error": "CybermanServer response too large to proxy"})
+			} else {
+				writeJSON(w, http.StatusBadGateway, map[string]any{
+					"ok": false, "error": "CybermanServer response was incomplete; download not delivered"})
+			}
 			return
 		}
 	}

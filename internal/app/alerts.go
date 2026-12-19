@@ -534,16 +534,30 @@ func (s *server) handleCameraAlertLocal(w http.ResponseWriter, r *http.Request) 
 // error instead of a silently truncated "complete" file, and
 // never more than the cap is transmitted. Buffering is bounded
 // by the same 8/25 MB caps the LAN base64 path already uses.
-func proxyAlert(w http.ResponseWriter, r *http.Request, name, upstream string,
+func (s *server) proxyAlert(w http.ResponseWriter, r *http.Request, name, upstream string,
 	headers map[string]string, timeout time.Duration, offlineMsg, fingerprint string) {
-	proxyAlertWithCap(w, r, name, upstream, headers, timeout, offlineMsg,
-		fingerprint, alertCapFor(name))
+	proxyAlertWithGate(w, r, name, upstream, headers, timeout, offlineMsg,
+		fingerprint, alertCapFor(name), s)
 }
 
 func proxyAlertWithCap(w http.ResponseWriter, r *http.Request, name, upstream string,
 	headers map[string]string, timeout time.Duration, offlineMsg, fingerprint string,
 	capBytes int64) {
-	req, err := http.NewRequest(http.MethodGet, upstream, nil)
+	proxyAlertWithGate(w, r, name, upstream, headers, timeout, offlineMsg,
+		fingerprint, capBytes, nil)
+}
+
+func proxyAlertWithGate(w http.ResponseWriter, r *http.Request, name, upstream string,
+	headers map[string]string, timeout time.Duration, offlineMsg, fingerprint string,
+	capBytes int64, gateSrv *server) {
+	if gateSrv != nil {
+		release, ok := gateSrv.acquireDownloadBudget(w, r, capBytes)
+		if !ok {
+			return
+		}
+		defer release()
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, upstream, nil)
 	if err != nil {
 		writeJSON(w, 502, map[string]any{"ok": false, "error": offlineMsg})
 		return
@@ -608,18 +622,13 @@ func proxyAlertWithCap(w http.ResponseWriter, r *http.Request, name, upstream st
 		badUpstream("upstream sent Content-Range with a 200 response")
 		return
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, capBytes+1))
+	data, err := readVerifiedBody(resp, capBytes)
 	if err != nil {
-		// Includes unexpected EOF: declared length not delivered.
-		badUpstream("upstream response was interrupted")
-		return
-	}
-	if int64(len(data)) > capBytes {
-		tooLarge()
-		return
-	}
-	if resp.ContentLength >= 0 && int64(len(data)) != resp.ContentLength {
-		badUpstream("upstream response length does not match Content-Length")
+		if errors.Is(err, errBodyTooLarge) {
+			tooLarge()
+		} else {
+			badUpstream("upstream response was interrupted")
+		}
 		return
 	}
 	if rangeLen >= 0 && int64(len(data)) != rangeLen {
@@ -709,7 +718,7 @@ func (s *server) handleCameraAlertServer(w http.ResponseWriter, r *http.Request)
 	if tok := s.settings.Get().ServerToken; tok != "" {
 		headers = map[string]string{"Authorization": "Bearer " + tok}
 	}
-	proxyAlert(w, r, name, base+"/files/"+url.PathEscape(name),
+	s.proxyAlert(w, r, name, base+"/files/"+url.PathEscape(name),
 		headers, 60*time.Second, serverOfflineMsg, s.settings.Get().ServerTLSFingerprint)
 }
 
@@ -741,7 +750,7 @@ func (s *server) handleCameraAlertPhone(w http.ResponseWriter, r *http.Request) 
 	if strings.TrimSpace(st.PhoneTLSFingerprint) != "" {
 		scheme = "https"
 	}
-	proxyAlert(w, r, name,
+	s.proxyAlert(w, r, name,
 		apiclient.BaseURL(scheme, host, port)+"/api/camera/alert?name="+url.QueryEscape(name),
 		map[string]string{"Authorization": "Bearer " + st.PhoneToken},
 		60*time.Second, "phone unreachable", st.PhoneTLSFingerprint)
