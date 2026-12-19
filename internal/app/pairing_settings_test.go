@@ -13,8 +13,7 @@ import (
 
 // Dashboard pairing settings (Joseph waived mockup 2026-12-18):
 // server token + server/phone/mac TLS fingerprint fields matching
-// the phone app, Test CybermanServer button, https server links
-// when a fingerprint is saved. Stored token never rendered.
+// the phone app, Test CybermanServer button, authenticated proxy server links. Stored token never rendered.
 func TestDashboardPairingSettingsFields(t *testing.T) {
 	for _, want := range []string{
 		`id="serverToken" type="password"`,
@@ -27,7 +26,7 @@ func TestDashboardPairingSettingsFields(t *testing.T) {
 		`macTlsFingerprint:$('macTlsFingerprint').value`,
 		`$('serverToken').value=''`,
 		`serverTokenSet`, `64 hex characters`,
-		`s.settings.serverTlsFingerprint?'https':'http'`,
+		`href="/api/ui/server/proxy/"`,
 	} {
 		if !strings.Contains(uiHTML, want) {
 			t.Fatalf("uiHTML missing %q", want)

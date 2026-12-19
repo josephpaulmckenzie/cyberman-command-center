@@ -329,6 +329,8 @@ func Run() {
 	mux.HandleFunc("/api/ui/server/files", security.MethodOnly(http.MethodGet, s.handleServerFiles))
 	mux.HandleFunc("/api/ui/server/download", security.MethodOnly(http.MethodGet, s.handleServerDownload))
 	mux.HandleFunc("/api/ui/server/upload", security.MethodOnly(http.MethodPost, s.handleServerUpload))
+	mux.HandleFunc("/api/ui/server/proxy", s.handleServerProxy)
+	mux.HandleFunc("/api/ui/server/proxy/", s.handleServerProxy)
 	mux.HandleFunc("/api/camera/alerts", security.MethodOnly(http.MethodGet, s.handleCameraAlerts))
 	mux.HandleFunc("/api/camera/alert/local", security.MethodOnly(http.MethodGet, s.handleCameraAlertLocal))
 	mux.HandleFunc("/api/camera/alert/server", security.MethodOnly(http.MethodGet, s.handleCameraAlertServer))

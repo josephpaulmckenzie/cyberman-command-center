@@ -276,7 +276,7 @@ then those two legacy endpoints remain plain HTTP on the LAN
 | Phone -> Mac camera (:8772) | **HTTPS, pinned** | Done; no fallback. |
 | Mac -> CybermanWatch phone API (:8770), incl. `/api/notify` alerts and alert listing/proxy | HTTPS pinned **iff** `phoneTlsFingerprint` is set, else legacy HTTP | Phone API does not serve TLS yet. Migration: CybermanWatch serves HTTPS with a self-signed cert, shows its SHA-256 fingerprint; enter it as `phoneTlsFingerprint`. Every phone call path (status, actions, notify, alerts) honors the pin — a configured fingerprint never downgrades to HTTP. |
 | Mac -> CybermanMac agent (:8765) | HTTPS pinned iff `macTlsFingerprint` set, else legacy HTTP | Agent does not serve TLS yet; same migration as phone. |
-| Mac -> CybermanServer (:8000, iPhone): status/files proxy, snapshot/clip uploads, alert-file proxy | HTTPS pinned iff `serverTlsFingerprint` set, else legacy HTTP; `Authorization: Bearer` sent iff `serverToken` set | CybermanServer v5 serves TLS (self-signed cert + printed fingerprint) and requires a bearer token. Set both in `~/.cyberman-command-center/config.json` (`serverTlsFingerprint`, `serverToken` — no dashboard fields yet; the token is never shown back, only `serverTokenSet`), then restart Command Center. Pre-v5 servers serve plain HTTP with **no password** — anyone on the Wi-Fi can read/write their files; with neither key set, behavior is unchanged legacy HTTP/no-auth. Never port-forward :8000 either way. Note: the dashboard's "Open dashboard" / "Open lights" links go straight to the server from the browser, so they do not carry the token. |
+| Mac -> CybermanServer (:8000, iPhone): status/files, uploads, alert proxy, browser dashboard/lights proxy | HTTPS pinned iff `serverTlsFingerprint` set, else legacy HTTP; bearer <redacted> iff `serverToken` set | CybermanServer v5: paste token + fingerprint into dashboard Settings, Save, Test CybermanServer. Token never shown back. Pre-v5 = plain HTTP, no password. Never port-forward :8000. |
 | Dashboard UI (:8771) | HTTP on 127.0.0.1 only, Origin/Host checked | Loopback only; not reachable from the LAN. |
 | Lyrics/artwork lookups | HTTPS to public APIs | No tokens sent. |
 
@@ -284,3 +284,74 @@ then those two legacy endpoints remain plain HTTP on the LAN
 (`phone`/`mac`/`server`/`lanCamera`: `https-pinned` or
 `http-legacy`) without exposing any token, so the current state
 is visible in diagnostics.
+
+### CybermanServer v5 browser access (authenticated proxy)
+
+The dashboard's **Open dashboard** / **Open lights** links go to
+Command Center's own `/api/ui/server/proxy/` route, not directly to
+the iPhone. Browser navigation cannot attach an `Authorization`
+header, so Command Center attaches the saved `serverToken`
+server-side and forwards only an allowlist of CybermanServer paths
+(`/`, `/lights/`, `/files/`, `/files/<name>`, `/api/status`,
+`/api/files`, `/api/lights/status`, `POST /lights/`, `POST
+/api/lights`, `POST /files/upload`) to the configured host/port,
+honoring the saved TLS fingerprint pin. The token never reaches
+browser JavaScript, HTML, URLs, or error messages; browser-supplied
+cookies/credentials are not forwarded; redirects are not followed
+(only allowlisted relative targets are rewritten through the
+proxy); request/response bodies are capped and timed out. The
+server's own `/login`/`/logout` pages are not proxied — auth is
+handled by Command Center. Direct browser access to
+`https://<iphone>:8000/` still works with the server's login page
+(token pasted once, 30-day cookie), but the proxy needs no
+certificate-warning click-through.
+
+### TLS migration: phone API + Mac agent
+
+Command Center already speaks pinned HTTPS to the phone API
+(:8770) and CybermanMac agent (:8765) **iff** `phoneTlsFingerprint`
+/ `macTlsFingerprint` are set in Settings; empty means legacy plain
+HTTP (tokens cross the Wi-Fi in cleartext — the dashboard Settings
+card warns while any link is legacy). A saved fingerprint is
+mandatory: connections fail closed on mismatch/unavailability and
+**never** silently downgrade to HTTP or send credentials
+unencrypted. To migrate when a peer starts serving TLS:
+
+1. Update the peer (CybermanWatch / CybermanMac) to a build that
+   serves HTTPS with a self-signed certificate and displays its
+   SHA-256 certificate fingerprint (64 hex characters) in its
+   pairing/settings screen. (Neither peer serves TLS yet, so there
+   is currently no fingerprint to retrieve from them — do not paste
+   a fingerprint from anywhere else.)
+2. Paste that fingerprint into the matching Settings field here,
+   Save, and confirm the legacy-HTTP warning clears and the card
+   reconnects.
+3. If the peer regenerates its certificate, connections fail with a
+   fingerprint-mismatch error until the new fingerprint is pasted —
+   that is the pin working, not a bug. Verify the new fingerprint
+   on the peer's own screen before trusting it.
+
+Transport states are distinguishable in errors/diagnostics:
+`http-legacy` (no fingerprint), `https-pinned` (configured and
+verified), `https-configured-unavailable`, `https-pin-mismatch`
+(`transportSecurity` in `/api/ui/status` reports the configured
+mode per peer).
+
+### Troubleshooting auth / certificate failures
+
+- **401 / token rejected:** the saved token no longer matches the
+  server (e.g. it was rotated). Paste the current token in
+  Settings, Save, Test. Rotating the CybermanServer token
+  invalidates every paired client until re-paired.
+- **429:** too many wrong-token attempts; wait a minute.
+- **TLS fingerprint mismatch:** the peer's certificate changed or
+  the wrong fingerprint was pasted (check for an extra/missing
+  character — it must be exactly 64 hex). Re-copy it from the
+  peer's update output/screen; no HTTP fallback is attempted.
+- **Unreachable with fingerprint set:** peer is off, on another
+  network, or not serving TLS yet. Command Center will not fall
+  back to HTTP; either fix the peer or explicitly clear the
+  fingerprint in Settings to return to legacy HTTP (not secure).
+- **Settings save fails:** entered credentials stay in the form so
+  you can fix and retry; they are cleared only after a confirmed
+  successful save. Blank credential fields never erase saved ones.
