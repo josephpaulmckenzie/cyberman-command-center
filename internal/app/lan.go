@@ -195,6 +195,8 @@ func (s *server) lanMux() http.Handler {
 		guard(security.MethodOnly(http.MethodGet, s.handleLanCameraAlerts)))
 	mux.HandleFunc("/api/lan/camera/alert",
 		guard(security.MethodOnly(http.MethodGet, s.handleLanCameraAlert)))
+	mux.HandleFunc("/api/lan/camera/alert/delete",
+		guard(security.MethodOnly(http.MethodPost, s.handleLanCameraAlertDelete)))
 	mux.HandleFunc("/api/lan/maccamera/sensitivity",
 		guard(security.MethodOnly(http.MethodPost, s.handleMacCameraSensitivity)))
 	mux.HandleFunc("/api/lan/maccamera/capture-mode",

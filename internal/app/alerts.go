@@ -649,7 +649,7 @@ func (s *server) handleCameraAlertPhone(w http.ResponseWriter, r *http.Request) 
 		60*time.Second, "phone unreachable", st.PhoneTLSFingerprint)
 }
 
-// --- Alert delete (localhost UI only; never on the LAN mux) ---
+// --- Alert delete (localhost UI; Mac-local also on LAN mux) ---
 // One alert may be two files (paired mp4 + jpg/-thumb.jpg); both
 // go. Routing by source: "mac" removes validated files from the
 // snapshots dir, "phone" calls CybermanWatch
@@ -847,6 +847,57 @@ func (s *server) handleCameraAlertDelete(w http.ResponseWriter, r *http.Request)
 // --- LAN variants (Mac-token guard applied in lan.go) ---
 // Local Mac alerts only; the phone/watch never needs the iPhone
 // server to see what the Mac camera caught.
+
+// handleLanCameraAlertDelete: POST /api/lan/camera/alert/delete
+// {name,thumbnailName?} — Mac-token guard in lan.go. Source is
+// forced to local Mac snapshots; paired variants go too, missing
+// paired files tolerated, missing main is 404.
+func (s *server) handleLanCameraAlertDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]any{"ok": false, "error": "POST only"})
+		return
+	}
+	var req alertDeleteRequest
+	if !decodeStrictJSON(w, r, 4096, &req) {
+		return
+	}
+	req.Source = "mac"
+	files, err := alertDeleteFiles(req)
+	if err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	// Paired variants the caller may not have named.
+	stem := strings.TrimSuffix(req.Name, filepath.Ext(req.Name))
+	for _, cand := range []string{stem + ".jpg", stem + ".jpeg",
+		stem + "-thumb.jpg", stem + "-thumb.jpeg", stem + ".mp4"} {
+		found := false
+		for _, f := range files {
+			if f == cand {
+				found = true
+			}
+		}
+		if !found {
+			files = append(files, cand)
+		}
+	}
+	deleted := []string{}
+	for i, name := range files {
+		ok, status, err := s.deleteLocalAlertFile(name)
+		if ok {
+			deleted = append(deleted, name)
+			continue
+		}
+		if i > 0 && status == 404 {
+			continue
+		}
+		writeJSON(w, status, map[string]any{
+			"ok": false, "error": err.Error(), "deleted": deleted})
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"ok": true, "source": "mac", "deleted": deleted})
+}
 
 // handleLanCameraAlerts: GET /api/lan/camera/alerts?limit=30
 // Video alerts carry type/thumbnailName/durationSec.
