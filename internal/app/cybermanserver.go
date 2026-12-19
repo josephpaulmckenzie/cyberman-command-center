@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -245,24 +246,67 @@ func (s *server) handleServerDownload(w http.ResponseWriter, r *http.Request) {
 // no full-file copy is ever held in memory (previously the file
 // was read fully, then copied into a second multipart buffer,
 // doubling peak usage beyond the gate reservation).
+//
+// Lifecycle: the producer goroutine can block in two places —
+// writing to the pipe (upstream stopped reading) or reading the
+// incoming file part (client stalled). Closing the pipe reader
+// unblocks the first; only a read deadline unblocks the second,
+// because net/http's request body holds its mutex across Read, so
+// closing r.Body from another goroutine would itself block and
+// never interrupt the read. So when the upstream exchange ends
+// (early response, upstream failure, timeout, client
+// cancellation) before the producer finished, we close the pipe
+// reader AND expire the incoming read deadline via
+// ResponseController, then join the producer. EnableFullDuplex
+// lets the response be written while the incoming body is still
+// unread instead of the server first discarding up to 256 KiB of
+// a possibly stalled upload. Both are no-ops (ErrNotSupported)
+// under httptest.Recorder; the real server supports them.
 func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, 405, map[string]any{"ok": false, "error": "POST only"})
 		return
 	}
+	rc := http.NewResponseController(w)
+	_ = rc.EnableFullDuplex()
+	interruptIncoming := func() { _ = rc.SetReadDeadline(time.Now()) }
+	// Client cancellation must interrupt an incoming read even
+	// before the upstream exchange starts (e.g. while searching
+	// for the file part). The watcher is joined before return so
+	// it can never fire after ServeHTTP returns — the request
+	// context is canceled then too, and expiring the deadline
+	// would poison a reused connection.
+	stopWatch := make(chan struct{})
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		select {
+		case <-r.Context().Done():
+			interruptIncoming()
+		case <-stopWatch:
+		}
+	}()
+	defer func() {
+		close(stopWatch)
+		<-watchDone
+	}()
+
 	release, ok := s.acquireDownloadBudget(w, r, serverFileCap)
 	if !ok {
+		interruptIncoming() // unread body: don't let cleanup discard-block
 		return
 	}
 	defer release()
 	base, err := s.serverBase()
 	if err != nil {
+		interruptIncoming()
 		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, serverFileCap+(1<<20))
 	mr, err := r.MultipartReader()
 	if err != nil {
+		interruptIncoming()
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "no file uploaded (100 MB max)"})
 		return
 	}
@@ -282,11 +326,13 @@ func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
 		_ = p.Close()
 	}
 	if part == nil {
+		interruptIncoming()
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "no file uploaded (100 MB max)"})
 		return
 	}
 	defer part.Close()
 	if name == "" {
+		interruptIncoming()
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "bad file name"})
 		return
 	}
@@ -298,20 +344,27 @@ func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
 		err  error
 	}
 	done := make(chan writeResult, 1)
+	// finished/tooLarge are set before the pipe is closed, so the
+	// handler can tell "producer completed on its own" apart from
+	// "producer still blocked" without racing the done send.
+	var finished, tooLarge atomic.Bool
 	go func() {
 		fw, err := mw.CreateFormFile("file", name)
-		if err != nil {
-			_ = pw.CloseWithError(err)
-			done <- writeResult{0, err}
-			return
+		var n int64
+		if err == nil {
+			n, err = io.Copy(fw, io.LimitReader(part, serverFileCap+1))
 		}
-		n, err := io.Copy(fw, io.LimitReader(part, serverFileCap+1))
 		if err == nil && n > serverFileCap {
 			err = errBodyTooLarge
+		}
+		var maxErr *http.MaxBytesError
+		if errors.Is(err, errBodyTooLarge) || errors.As(err, &maxErr) {
+			tooLarge.Store(true)
 		}
 		if err == nil {
 			err = mw.Close() // final boundary
 		}
+		finished.Store(true)
 		if err != nil {
 			_ = pw.CloseWithError(err)
 		} else {
@@ -325,7 +378,8 @@ func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
 	client := apiclient.PinnedHTTPClient(60*time.Second, s.settings.Get().ServerTLSFingerprint)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/files/upload", pr)
 	if err != nil {
-		_ = pr.CloseWithError(err)
+		_ = pr.Close()
+		interruptIncoming()
 		<-done
 		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
 		return
@@ -333,18 +387,54 @@ func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	s.addServerAuth(req)
 	resp, err := client.Do(req)
-	// Unblock the writer goroutine whatever happened upstream,
-	// then collect its result: no leaked goroutine or pipe.
-	_ = pr.Close()
+	// Snapshot client cancellation now, before interrupting the
+	// incoming read: expiring the deadline / answering early can
+	// itself close the client connection and cancel the context,
+	// which must not reclassify an upstream response as a cancel.
+	clientCanceled := r.Context().Err() != nil
+	// Snapshot whether the producer had already finished when the
+	// upstream exchange ended. If not, it may be blocked writing
+	// the pipe or reading a stalled client: unblock both, then
+	// join it. No goroutine or pipe is left behind on any path.
+	producerFinished := finished.Load()
+	if !producerFinished {
+		_ = pr.Close()
+		interruptIncoming()
+	}
 	wr := <-done
-	if errors.Is(wr.err, errBodyTooLarge) {
+	_ = pr.Close()
+	if wr.err != nil && producerFinished {
+		// Upload aborted with incoming data possibly unread;
+		// expire the read deadline so response/cleanup cannot
+		// block discarding a stalled body.
+		interruptIncoming()
+	}
+
+	// Error classification, root cause first. A producer that
+	// itself hit the size cap is 413 even though the aborted
+	// stream also failed the upstream exchange; an upstream
+	// failure is never reported as oversized.
+	if tooLarge.Load() {
 		if resp != nil {
 			_ = resp.Body.Close()
 		}
 		writeJSON(w, 413, map[string]any{"ok": false, "error": "file too large (100 MB max)"})
 		return
 	}
+	if clientCanceled && err != nil {
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		writeJSON(w, 200, map[string]any{"ok": false, "error": "upload canceled"})
+		return
+	}
 	if err != nil {
+		if producerFinished && wr.err != nil && !errors.Is(wr.err, io.ErrClosedPipe) {
+			// Incoming multipart read failure aborted the stream;
+			// that, not the upstream, is the root cause.
+			writeJSON(w, 502, map[string]any{"ok": false, "error": "upload stream failed"})
+			return
+		}
 		writeJSON(w, 200, map[string]any{"ok": false, "error": serverOfflineMsg})
 		return
 	}
@@ -354,7 +444,10 @@ func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": false, "error": fmt.Sprintf("CybermanServer upload returned %d", resp.StatusCode)})
 		return
 	}
-	if wr.err != nil {
+	if wr.err != nil || !producerFinished {
+		// Upstream answered 2xx before the whole upload was
+		// transmitted (early response) or the stream failed:
+		// never report that as a successful upload.
 		writeJSON(w, 502, map[string]any{"ok": false, "error": "upload stream failed"})
 		return
 	}
