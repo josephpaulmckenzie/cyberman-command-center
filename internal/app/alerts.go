@@ -649,6 +649,201 @@ func (s *server) handleCameraAlertPhone(w http.ResponseWriter, r *http.Request) 
 		60*time.Second, "phone unreachable", st.PhoneTLSFingerprint)
 }
 
+// --- Alert delete (localhost UI only; never on the LAN mux) ---
+// One alert may be two files (paired mp4 + jpg/-thumb.jpg); both
+// go. Routing by source: "mac" removes validated files from the
+// snapshots dir, "phone" calls CybermanWatch
+// DELETE /api/camera/alerts/<name> (the phone removes its own
+// photo+video+thumb set), "server" calls CybermanServer v6
+// DELETE /api/files/<name> per file. Tokens and TLS pinning ride
+// the same clients as listing/proxying; nothing here weakens them.
+
+type alertDeleteRequest struct {
+	Source        string `json:"source"`
+	Name          string `json:"name"`
+	ThumbnailName string `json:"thumbnailName,omitempty"`
+}
+
+// alertDeleteFiles validates the request and returns the file
+// names to delete (main first). A thumbnail must pair with the
+// main file's stem so a request can never name two unrelated
+// files.
+func alertDeleteFiles(req alertDeleteRequest) ([]string, error) {
+	if req.Source != "mac" && req.Source != "phone" && req.Source != "server" {
+		return nil, fmt.Errorf("bad source")
+	}
+	if !validAlertName(req.Name) || isThumbName(req.Name) {
+		return nil, fmt.Errorf("bad file name")
+	}
+	files := []string{req.Name}
+	if req.ThumbnailName != "" && req.ThumbnailName != req.Name {
+		thumb := req.ThumbnailName
+		if !validAlertName(thumb) || !isImageName(thumb) {
+			return nil, fmt.Errorf("bad thumbnail name")
+		}
+		stem := strings.TrimSuffix(req.Name, filepath.Ext(req.Name))
+		tstem := strings.TrimSuffix(thumb, filepath.Ext(thumb))
+		if tstem != stem && tstem != stem+"-thumb" {
+			return nil, fmt.Errorf("thumbnail does not pair with alert")
+		}
+		files = append(files, thumb)
+	}
+	return files, nil
+}
+
+// deleteLocalAlertFile removes one validated snapshots-dir file.
+// Same traversal/symlink containment as resolveLocalAlert but no
+// size cap — an oversized alert must still be deletable.
+// Returns (deleted, httpStatus, err); missing file is 404.
+func (s *server) deleteLocalAlertFile(name string) (bool, int, error) {
+	if !validAlertName(name) {
+		return false, 400, fmt.Errorf("bad file name")
+	}
+	dir := s.alertsDirPath()
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false, 404, fmt.Errorf("alert not found")
+	}
+	path := filepath.Join(dir, name)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false, 404, fmt.Errorf("alert not found")
+	}
+	realPath, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false, 404, fmt.Errorf("alert not found")
+	}
+	rel, err := filepath.Rel(realDir, realPath)
+	if err != nil || rel != name {
+		return false, 400, fmt.Errorf("bad file name")
+	}
+	if err := os.Remove(realPath); err != nil {
+		return false, 500, fmt.Errorf("could not delete alert")
+	}
+	return true, 200, nil
+}
+
+// deleteServerAlertFile calls CybermanServer v6
+// DELETE /api/files/<name> with bearer token + pinned TLS.
+// Returns (deleted, httpStatus, err); missing file is 404 so the
+// caller can tolerate an already-gone thumbnail.
+func (s *server) deleteServerAlertFile(name string) (bool, int, error) {
+	base, err := s.serverBase()
+	if err != nil {
+		return false, 502, err
+	}
+	client := apiclient.PinnedHTTPClient(10*time.Second, s.settings.Get().ServerTLSFingerprint)
+	req, err := http.NewRequest(http.MethodDelete, base+"/api/files/"+url.PathEscape(name), nil)
+	if err != nil {
+		return false, 502, fmt.Errorf("%s", serverOfflineMsg)
+	}
+	s.addServerAuth(req)
+	resp, err := client.Do(req)
+	if err != nil {
+		if strings.Contains(err.Error(), "certificate fingerprint mismatch") ||
+			strings.Contains(err.Error(), "server presented no certificate") {
+			return false, 502, fmt.Errorf("CybermanServer TLS fingerprint mismatch — re-pair with the fingerprint from the server update output")
+		}
+		return false, 502, fmt.Errorf("%s", serverOfflineMsg)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	switch resp.StatusCode {
+	case 200:
+		return true, 200, nil
+	case 404:
+		return false, 404, fmt.Errorf("alert not found on CybermanServer")
+	case 401, 403:
+		return false, 502, fmt.Errorf("CybermanServer rejected the token — paste the current serverToken in Settings and Save")
+	case 429:
+		return false, 502, fmt.Errorf("CybermanServer returned 429 — too many wrong-token attempts; wait a minute, then try again")
+	default:
+		return false, 502, fmt.Errorf("CybermanServer returned %d deleting %s (needs CybermanServer v6 for delete)", resp.StatusCode, name)
+	}
+}
+
+// handleCameraAlertDelete: POST /api/camera/alert/delete
+// {source,name,thumbnailName?}. The UI confirms first; this
+// handler validates strictly and deletes the paired set.
+// A missing thumbnail is tolerated (already gone); a missing
+// main file is 404. Partial deletes report what was removed.
+func (s *server) handleCameraAlertDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]any{"ok": false, "error": "POST only"})
+		return
+	}
+	var req alertDeleteRequest
+	if !decodeStrictJSON(w, r, 4096, &req) {
+		return
+	}
+	files, err := alertDeleteFiles(req)
+	if err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	deleted := []string{}
+	fail := func(status int, err error) {
+		writeJSON(w, status, map[string]any{
+			"ok": false, "error": err.Error(),
+			"source": req.Source, "deleted": deleted,
+		})
+	}
+	switch req.Source {
+	case "phone":
+		// The phone deletes its whole photo+video+thumb set.
+		client, err := s.phoneAlertsClient()
+		if err != nil {
+			fail(502, err)
+			return
+		}
+		out, err := client.Do(http.MethodDelete,
+			"/api/camera/alerts/"+url.PathEscape(req.Name), nil)
+		if err != nil {
+			if strings.Contains(err.Error(), "unauthorized") {
+				fail(502, fmt.Errorf("phone unauthorized — check token in Settings"))
+			} else if strings.Contains(err.Error(), "not found") {
+				fail(404, fmt.Errorf("alert not found on phone"))
+			} else {
+				fail(502, fmt.Errorf("phone unreachable or delete unsupported (needs CybermanWatch v2.3.1+)"))
+			}
+			return
+		}
+		if raw, ok := out["deleted"].([]any); ok {
+			for _, v := range raw {
+				if name, ok := v.(string); ok && validAlertName(name) {
+					deleted = append(deleted, name)
+				}
+			}
+		}
+		if len(deleted) == 0 {
+			deleted = files
+		}
+	case "mac", "server":
+		for i, name := range files {
+			var ok bool
+			var status int
+			var err error
+			if req.Source == "mac" {
+				ok, status, err = s.deleteLocalAlertFile(name)
+			} else {
+				ok, status, err = s.deleteServerAlertFile(name)
+			}
+			if ok {
+				deleted = append(deleted, name)
+				continue
+			}
+			if i > 0 && status == 404 {
+				continue // thumbnail already gone; main deleted
+			}
+			fail(status, err)
+			return
+		}
+	}
+	writeJSON(w, 200, map[string]any{
+		"ok": true, "source": req.Source, "deleted": deleted,
+	})
+}
+
 // --- LAN variants (Mac-token guard applied in lan.go) ---
 // Local Mac alerts only; the phone/watch never needs the iPhone
 // server to see what the Mac camera caught.

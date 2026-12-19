@@ -438,6 +438,7 @@ func (s *server) uiMux() http.Handler {
 	mux.HandleFunc("/api/camera/alert/local", security.MethodOnly(http.MethodGet, s.handleCameraAlertLocal))
 	mux.HandleFunc("/api/camera/alert/server", security.MethodOnly(http.MethodGet, s.handleCameraAlertServer))
 	mux.HandleFunc("/api/camera/alert/phone", security.MethodOnly(http.MethodGet, s.handleCameraAlertPhone))
+	mux.HandleFunc("/api/camera/alert/delete", security.MethodOnly(http.MethodPost, s.handleCameraAlertDelete))
 	mux.HandleFunc("/api/ui/video/mac", security.MethodOnly(http.MethodPost, s.handleMacVideo))
 	mux.HandleFunc("/api/ui/video/mac/status", security.MethodOnly(http.MethodGet, s.handleMacVideoStatus))
 	mux.HandleFunc("/api/ui/lyrics", security.MethodOnly(http.MethodGet, s.handleLyrics))

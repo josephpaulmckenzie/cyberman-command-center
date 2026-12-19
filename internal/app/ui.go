@@ -279,6 +279,11 @@ button.segbtn.on{background:var(--teal);color:#04211c;border-color:var(--teal);f
 .alertitem .ameta{display:block;padding:7px 9px;line-height:1.45}
 .alertitem .atime{display:block;color:var(--teal);font-size:13px}
 .alertitem .asize{display:block;color:var(--muted);font-size:12px}
+.alertwrap{display:flex;flex-direction:column;gap:6px}
+.alertdel{border-radius:999px;padding:5px 14px;font-size:12.5px;font-weight:700;color:#ffb4a2;border-color:rgba(255,140,110,.55)}
+.alertdel:hover{border-color:rgba(255,140,110,.9);box-shadow:0 0 10px rgba(255,120,90,.3)}
+.alertdel:disabled{opacity:.5;cursor:wait}
+#alertLightboxDelete{color:#ffb4a2;border-color:rgba(255,140,110,.55)}
 .alertpager{display:flex;align-items:center;gap:8px;margin-top:14px;flex-wrap:wrap}
 .alertpager .muted{font-size:13px}
 @media(max-width:760px){.alertgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.ahist{padding:12px}.ahistinner{margin:8px auto;padding:14px}}
@@ -584,6 +589,7 @@ button.segbtn.on{background:var(--teal);color:#04211c;border-color:var(--teal);f
   <div class="lbcap" id="alertLightboxCap"></div>
   <div class="lbnav"><button id="alertLbPrev" onclick="cameraAlertNav(-1)">← Previous</button><span class="lbcount" id="alertLbCount"></span><button id="alertLbNext" onclick="cameraAlertNav(1)">Next →</button></div>
   <a class="save" id="alertLightboxDownload" href="#">Download</a>
+  <button id="alertLightboxDelete" onclick="deleteLightboxAlert()">Delete</button>
   <button onclick="closeCameraAlert()">Close</button>
  </div></div>
 <script>
@@ -895,15 +901,47 @@ function renderAlertHistory(){
  if(alertHistoryPage>=pages)alertHistoryPage=pages-1;
  const start=alertHistoryPage*ALERT_PAGE;
  el.innerHTML='<div class="alertgrid">'+list.slice(start,start+ALERT_PAGE).map(a=>
-  '<button type="button" class="alertitem" onclick="openCameraAlert('+cameraAlerts.indexOf(a)+')" title="'+esc(a.name)+'">'+
+  '<div class="alertwrap"><button type="button" class="alertitem" onclick="openCameraAlert('+cameraAlerts.indexOf(a)+')" title="'+esc(a.name)+'">'+
   alertTileImg(a)+
   '<span class="ameta"><span class="atime">'+esc(alertWhen(a.timeUnixMs)||a.name)+'</span>'+
-  '<span class="asize">'+esc(alertMeta(a))+' · tap to enlarge / download</span></span></button>').join('')+'</div>';
+  '<span class="asize">'+esc(alertMeta(a))+' · tap to enlarge / download</span></span></button>'+
+  '<button type="button" class="alertdel" onclick="deleteCameraAlert('+cameraAlerts.indexOf(a)+',event)">Delete</button></div>').join('')+'</div>';
  $('alertPager').style.display=pages>1?'flex':'none';
  $('alertPageInfo').textContent='Page '+(alertHistoryPage+1)+' of '+pages+' · showing '+(start+1)+'–'+Math.min(start+ALERT_PAGE,list.length)+' of '+list.length;
  $('alertPrev').disabled=alertHistoryPage<=0;$('alertNext').disabled=alertHistoryPage>=pages-1;
 }
 function alertHistoryPageGo(d){alertHistoryPage+=d;if(alertHistoryPage<0)alertHistoryPage=0;renderAlertHistory()}
+/* Delete one alert (paired photo+video together) from wherever
+   it lives: Mac snapshots, phone, or CybermanServer. Confirm
+   first — there is no undo. On success drop it locally, then
+   refresh from the server so every strip/history agrees. */
+let alertDeleting=false;
+async function deleteAlertObject(a){
+ if(!a||alertDeleting)return false;
+ const where=a.source==='phone'?'your phone':a.source==='server'?'CybermanServer':'this Mac';
+ if(!confirm('Delete this alert from '+where+'?\n\n'+a.name+(a.thumbnailName?'\n+ '+a.thumbnailName:'')+'\n\nThis cannot be undone.'))return false;
+ alertDeleting=true;
+ try{
+  const r=await j('/api/camera/alert/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source:a.source,name:a.name,thumbnailName:a.thumbnailName||''})});
+  if(!r||!r.ok){alert('Delete failed: '+((r&&r.error)||'unknown error'));return false}
+  cameraAlerts=cameraAlerts.filter(x=>x!==a);
+  renderRecentAlerts();
+  if($('alertHistory').classList.contains('open'))renderAlertHistory();
+  loadCameraAlerts();
+  return true;
+ }catch(e){alert('Delete failed: '+e);return false}
+ finally{alertDeleting=false}
+}
+function deleteCameraAlert(i,ev){if(ev)ev.stopPropagation();deleteAlertObject(cameraAlerts[i])}
+async function deleteLightboxAlert(){
+ const a=alertLbList[alertLbIndex];if(!a)return;
+ if(await deleteAlertObject(a)){
+  alertLbList=alertLbList.filter(x=>x!==a);
+  if(!alertLbList.length){closeCameraAlert();return}
+  if(alertLbIndex>=alertLbList.length)alertLbIndex=alertLbList.length-1;
+  renderCameraAlert();
+ }
+}
 /* Enlarged alert navigation: Previous = newer, Next = older,
    through that camera's full loaded alert list (newest first,
    server-capped) whether opened from the Recent strip or from
