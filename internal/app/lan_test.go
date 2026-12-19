@@ -107,7 +107,7 @@ func TestLanPreviewFrameAndExpiry(t *testing.T) {
 	// will try startCapture; no ffmpeg in VM is fine (error text),
 	// but stub awake hooks anyway.
 	s.macCam.AwakeStart = func() error { return nil }
-	s.macCam.AwakeStop = func() {}
+	s.macCam.AwakeStop = func() error { return nil }
 	mux := s.lanMux()
 	auth := func(req *http.Request) *http.Request {
 		req.Header.Set("Authorization", "Bearer test-mac-token")

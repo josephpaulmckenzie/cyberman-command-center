@@ -27,6 +27,7 @@ import (
 	"bytes"
 	"context"
 	"cyberman-command-center/internal/config"
+	"errors"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -320,10 +321,17 @@ type Camera struct {
 	// keeps the system awake so capture/motion keep running, but
 	// the display may still sleep (no -d). Released on disarm;
 	// caffeinate -w <our pid> also ends it if this process exits.
+	// awakeMu serializes syncAwake transitions (start/stop +
+	// bookkeeping) so concurrent arm/disarm cannot duplicate
+	// caffeinate, overwrite its handle, or leave awakeHeld
+	// stale. Lock order: awakeMu -> mu (brief reads/writes);
+	// mu is never held while acquiring awakeMu, and process
+	// spawn/kill happens under awakeMu only, never mu.
+	awakeMu    sync.Mutex
 	awakeHeld  bool
 	awakeCmd   *exec.Cmd
 	AwakeStart func() error // fakes in tests
-	AwakeStop  func()
+	AwakeStop  func() error
 
 	// injected side effects (wired in newServer; fakes in tests)
 	Notify       func(text string, jpeg []byte) error
@@ -532,37 +540,60 @@ func (c *Camera) TouchLanPreview() {
 
 const awakeNoteText = "Mac kept awake while armed; screen can sleep"
 
-// syncAwakeLocked starts/stops the idle-sleep assertion to match
-// armed intent. Caller must NOT hold c.mu (process spawn).
+// syncAwake starts/stops the idle-sleep assertion to match
+// armed intent (preview alone never holds the Mac awake).
+// Caller must NOT hold c.mu (process spawn).
+//
+// The whole transition is serialized on awakeMu: at most one
+// caffeinate is owned, handles are never overwritten, and a
+// concurrent arm/disarm blocks here until the in-flight
+// transition finishes, then observes the resulting state.
+// After each start/stop the desired state is re-read, so an
+// arm that went stale mid-startup is immediately released
+// (and a re-arm mid-stop immediately re-acquired) instead of
+// leaving awakeHeld inconsistent with armed.
 func (c *Camera) syncAwake() {
-	c.mu.Lock()
-	want := c.armed
-	held := c.awakeHeld
-	c.mu.Unlock()
-	if want && !held {
-		start := c.AwakeStart
-		if start == nil {
-			start = c.startCaffeinate
-		}
-		if err := start(); err != nil {
+	c.awakeMu.Lock()
+	defer c.awakeMu.Unlock()
+	for {
+		c.mu.Lock()
+		want, held := c.armed, c.awakeHeld
+		c.mu.Unlock()
+		switch {
+		case want && !held:
+			start := c.AwakeStart
+			if start == nil {
+				start = c.startCaffeinate
+			}
+			if err := start(); err != nil {
+				c.mu.Lock()
+				c.awakeHeld = false
+				c.lastError = "couldn't keep Mac awake (caffeinate): " + err.Error()
+				c.mu.Unlock()
+				return // recoverable: next arm retries
+			}
 			c.mu.Lock()
-			c.lastError = "couldn't keep Mac awake (caffeinate): " + err.Error()
+			c.awakeHeld = true
 			c.mu.Unlock()
+			// Loop: if disarmed during startup, release now.
+		case !want && held:
+			stop := c.AwakeStop
+			if stop == nil {
+				stop = c.stopCaffeinate
+			}
+			if err := stop(); err != nil {
+				c.mu.Lock()
+				c.lastError = "couldn't release Mac awake hold (caffeinate): " + err.Error()
+				c.mu.Unlock()
+				return // awakeHeld stays true; next sync retries
+			}
+			c.mu.Lock()
+			c.awakeHeld = false
+			c.mu.Unlock()
+			// Loop: if re-armed during shutdown, re-acquire.
+		default:
 			return
 		}
-		c.mu.Lock()
-		c.awakeHeld = true
-		c.mu.Unlock()
-	}
-	if !want && held {
-		stop := c.AwakeStop
-		if stop == nil {
-			stop = c.stopCaffeinate
-		}
-		stop()
-		c.mu.Lock()
-		c.awakeHeld = false
-		c.mu.Unlock()
 	}
 }
 
@@ -575,20 +606,41 @@ func (c *Camera) startCaffeinate() error {
 		return err
 	}
 	c.mu.Lock()
+	old := c.awakeCmd
 	c.awakeCmd = cmd
 	c.mu.Unlock()
+	if old != nil && old.Process != nil {
+		// Unreachable under awakeMu serialization; never leak
+		// a previous handle if state was somehow inconsistent.
+		_ = old.Process.Kill()
+	}
 	go func() { _ = cmd.Wait() }() // reap
 	return nil
 }
 
-func (c *Camera) stopCaffeinate() {
+// stopCaffeinate kills the owned caffeinate. The handle is
+// cleared only after a successful kill (or if the process
+// already exited), so a failed shutdown keeps ownership and
+// a later syncAwake can retry instead of losing the process.
+func (c *Camera) stopCaffeinate() error {
 	c.mu.Lock()
 	cmd := c.awakeCmd
-	c.awakeCmd = nil
 	c.mu.Unlock()
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
+	if cmd == nil || cmd.Process == nil {
+		c.mu.Lock()
+		c.awakeCmd = nil
+		c.mu.Unlock()
+		return nil
 	}
+	if err := cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		return err
+	}
+	c.mu.Lock()
+	if c.awakeCmd == cmd {
+		c.awakeCmd = nil
+	}
+	c.mu.Unlock()
+	return nil
 }
 
 // reconcile is the single lifecycle gate. Startup is claimed
