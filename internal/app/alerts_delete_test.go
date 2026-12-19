@@ -196,3 +196,41 @@ func TestAlertDeleteServerTokenRejected(t *testing.T) {
 		t.Fatalf("server 401 must map to friendly 502: %d %v", rec.Code, out)
 	}
 }
+
+func TestLanAlertDeleteLocalPairAndForcedSource(t *testing.T) {
+	s, dir := alertsTestServer(t)
+	base := time.Unix(1765000000, 0)
+	writeAlert(t, dir, "mac-motion-a.mp4", []byte("video"), base)
+	writeAlert(t, dir, "mac-motion-a.jpg", []byte("jpg"), base)
+	writeAlert(t, dir, "mac-motion-keep.jpg", []byte("keep"), base)
+	rec := httptest.NewRecorder()
+	// Source in body must be ignored/forced to mac-local.
+	req := httptest.NewRequest("POST", "/api/lan/camera/alert/delete",
+		strings.NewReader(`{"source":"server","name":"mac-motion-a.mp4"}`))
+	s.handleLanCameraAlertDelete(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("lan delete: %d %s", rec.Code, rec.Body.String())
+	}
+	for _, name := range []string{"mac-motion-a.mp4", "mac-motion-a.jpg"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s should be deleted", name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "mac-motion-keep.jpg")); err != nil {
+		t.Fatalf("unrelated must survive: %v", err)
+	}
+	// Traversal refused, GET refused.
+	rec = httptest.NewRecorder()
+	s.handleLanCameraAlertDelete(rec, httptest.NewRequest("POST",
+		"/api/lan/camera/alert/delete",
+		strings.NewReader(`{"name":"../evil.jpg"}`)))
+	if rec.Code != 400 {
+		t.Fatalf("traversal: %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	s.handleLanCameraAlertDelete(rec, httptest.NewRequest("GET",
+		"/api/lan/camera/alert/delete", nil))
+	if rec.Code != 405 {
+		t.Fatalf("GET: %d", rec.Code)
+	}
+}
