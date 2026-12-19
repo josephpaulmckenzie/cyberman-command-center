@@ -76,6 +76,56 @@ func TestPhoneDeleteRequiresExplicitOk(t *testing.T) {
 	}
 }
 
+// Filename validation: success requires the requested name and
+// only legitimate paired names (same stem jpg/jpeg/mp4 and
+// -thumb variants, per CybermanWatch alertDeleteNames).
+func TestPhoneDeleteFilenameValidation(t *testing.T) {
+	cases := []struct {
+		name       string
+		status     int
+		body       string
+		wantCode   int
+		wantOK     bool
+		wantDelete []string
+	}{
+		{"correct requested", 200, `{"ok":true,"deleted":["cyberman-motion-1.mp4"]}`, 200, true, []string{"cyberman-motion-1.mp4"}},
+		{"requested missing", 200, `{"ok":true,"deleted":["cyberman-motion-1.jpg"]}`, 502, false, []string{"cyberman-motion-1.jpg"}},
+		{"unrelated filename", 200, `{"ok":true,"deleted":["other.jpg"]}`, 502, false, nil},
+		{"different alert id", 200, `{"ok":true,"deleted":["cyberman-motion-2.mp4"]}`, 502, false, nil},
+		{"paired photo video", 200, `{"ok":true,"deleted":["cyberman-motion-1.mp4","cyberman-motion-1.jpg","cyberman-motion-1.jpeg"]}`, 200, true, []string{"cyberman-motion-1.mp4", "cyberman-motion-1.jpg", "cyberman-motion-1.jpeg"}},
+		{"thumbnail pairing", 200, `{"ok":true,"deleted":["cyberman-motion-1.mp4","cyberman-motion-1-thumb.jpg","cyberman-motion-1-thumb.jpeg"]}`, 200, true, []string{"cyberman-motion-1.mp4", "cyberman-motion-1-thumb.jpg", "cyberman-motion-1-thumb.jpeg"}},
+		{"mixed valid unrelated", 200, `{"ok":true,"deleted":["cyberman-motion-1.mp4","cyberman-motion-9.jpg"]}`, 502, false, []string{"cyberman-motion-1.mp4"}},
+		{"ok false partial", 200, `{"ok":false,"error":"thumb stuck","deleted":["cyberman-motion-1.jpg"]}`, 502, false, []string{"cyberman-motion-1.jpg"}},
+		{"ok false partial 500", 500, `{"ok":false,"error":"could not delete","deleted":["cyberman-motion-1.mp4"]}`, 502, false, []string{"cyberman-motion-1.mp4"}},
+		{"ok false unrelated", 200, `{"ok":false,"deleted":["cyberman-motion-2.mp4","other.jpg"]}`, 502, false, nil},
+		{"malformed traversal", 200, `{"ok":true,"deleted":["cyberman-motion-1.mp4","../evil.jpg"]}`, 502, false, nil},
+		{"unexpected extension", 200, `{"ok":true,"deleted":["cyberman-motion-1.mp4","cyberman-motion-1.txt"]}`, 502, false, nil},
+		{"duplicates deduped", 200, `{"ok":true,"deleted":["cyberman-motion-1.mp4","cyberman-motion-1.mp4","cyberman-motion-1.jpg","cyberman-motion-1.jpg"]}`, 200, true, []string{"cyberman-motion-1.mp4", "cyberman-motion-1.jpg"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := phoneDeleteServer(t, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			})
+			rec, out := postAlertDelete(t, s,
+				`{"source":"phone","name":"cyberman-motion-1.mp4","thumbnailName":"cyberman-motion-1.jpg"}`)
+			if rec.Code != tc.wantCode || out["ok"] != tc.wantOK {
+				t.Fatalf("got %d ok=%v (%v), want %d ok=%v", rec.Code, out["ok"], out, tc.wantCode, tc.wantOK)
+			}
+			deleted, _ := out["deleted"].([]any)
+			if len(deleted) != len(tc.wantDelete) {
+				t.Fatalf("reported deleted=%v, want %v", deleted, tc.wantDelete)
+			}
+			for i, want := range tc.wantDelete {
+				if deleted[i] != want {
+					t.Fatalf("reported deleted=%v, want %v", deleted, tc.wantDelete)
+				}
+			}
+		})
+	}
+}
+
 func TestPhoneDeleteUnreachable(t *testing.T) {
 	phone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	phost, pport := splitHostPort(t, phone.URL)
