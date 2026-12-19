@@ -17,7 +17,15 @@ package app
 // Defense in depth on this listener:
 //   - Host must be exactly the bound 127.0.0.1:<port> (DNS-rebinding
 //     / Host-substitution refusal).
-//   - Origin, when present, must be this origin.
+//   - Origin, when present, must be this origin. Sole exception:
+//     the literal "null" a browser sends for a navigational form
+//     POST from a no-referrer document, accepted only when Fetch
+//     Metadata independently says same-origin (a forbidden header
+//     no page can forge). Referrer-Policy below is same-origin,
+//     not no-referrer, precisely so our own pages' form POSTs
+//     (lights, file upload) carry their real Origin instead of
+//     "null" — no-referrer nulls Origin on form POSTs and the
+//     guard then refuses the proxy's own pages.
 //   - Fetch metadata: only top-level GET/HEAD navigation (the
 //     dashboard links, user-visible) may arrive cross-site /
 //     same-site; every other request (fetch/XHR, iframe, form or
@@ -67,7 +75,11 @@ func (s *server) isolatedOnly(next http.Handler) http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Referrer-Policy", "no-referrer")
+		// same-origin, NOT no-referrer: no-referrer makes the
+		// browser send Origin: null on navigational form POSTs,
+		// which the Origin guard below would (rightly) refuse.
+		// same-origin still sends no Referer cross-origin.
+		w.Header().Set("Referrer-Policy", "same-origin")
 
 		wantHost := ""
 		if s.proxy != nil {
@@ -82,12 +94,18 @@ func (s *server) isolatedOnly(next http.Handler) http.Handler {
 			http.Error(w, "invalid Host header", http.StatusForbidden)
 			return
 		}
-		if origin := r.Header.Get("Origin"); origin != "" &&
-			!strings.EqualFold(origin, "http://"+r.Host) {
+		site := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" &&
+			!strings.EqualFold(origin, "http://"+r.Host) &&
+			!(origin == "null" && site == "same-origin") {
+			// "null" alone is never trust: sandboxed/data-URL
+			// hostile forms send it too. It passes only with
+			// Fetch Metadata confirming same-origin, which a
+			// cross-site/same-site page cannot produce.
 			http.Error(w, "cross-origin request blocked", http.StatusForbidden)
 			return
 		}
-		switch site := strings.ToLower(r.Header.Get("Sec-Fetch-Site")); site {
+		switch site {
 		case "", "same-origin", "none":
 			// Same-origin page, direct navigation/bookmark, or a
 			// non-browser local client (Origin already checked).

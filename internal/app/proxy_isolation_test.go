@@ -226,3 +226,89 @@ func TestProxyIsolationAuthNegatives(t *testing.T) {
 		t.Fatal("upstream contacted despite pin mismatch (HTTP fallback?)")
 	}
 }
+
+// Regression: the proxy pages' own form POSTs (CybermanFiles
+// upload, lights) arrived as "cross-origin request blocked".
+// Referrer-Policy: no-referrer makes browsers send Origin: null
+// on navigational form POSTs (Fetch standard), so the guard
+// refused its own page. Pages now carry same-origin policy, and
+// Origin: null is accepted only when Fetch Metadata confirms
+// same-origin.
+func TestProxyFormPostOriginNull(t *testing.T) {
+	ui, proxy, _ := isolationServers(t)
+
+	// Served pages must not reintroduce no-referrer.
+	for _, path := range []string{"/", "/files/", "/lights/"} {
+		code, hdr, body := doReq(t, "GET", proxy+path, "", navCross)
+		if code != 200 || hdr.Get("Referrer-Policy") != "same-origin" {
+			t.Fatalf("GET %s = %d Referrer-Policy %q (%q)",
+				path, code, hdr.Get("Referrer-Policy"), body)
+		}
+	}
+
+	upload := "--b\r\nContent-Disposition: form-data; name=\"file\"; " +
+		"filename=\"x.txt\"\r\nContent-Type: text/plain\r\n\r\nhi\r\n--b--\r\n"
+	formNav := func(site string) map[string]string {
+		return map[string]string{
+			"Origin": "null", "Sec-Fetch-Site": site,
+			"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document",
+			"Content-Type": "multipart/form-data; boundary=b",
+		}
+	}
+	// Exact Safari shape from the bug report: same-origin form
+	// POST to /files/upload with Origin: null must pass.
+	if code, _, body := doReq(t, "POST", proxy+"/files/upload",
+		upload, formNav("same-origin")); code != 200 ||
+		!strings.Contains(body, `"ok":true`) {
+		t.Fatalf("same-origin Origin:null upload = %d %q", code, body)
+	}
+	// Lights form, same shape.
+	lights := formNav("same-origin")
+	lights["Content-Type"] = "application/x-www-form-urlencoded"
+	if code, _, body := doReq(t, "POST", proxy+"/lights/",
+		"action=on", lights); code != 200 ||
+		!strings.Contains(body, "lights updated") {
+		t.Fatalf("same-origin Origin:null lights = %d %q", code, body)
+	}
+	// Real same-origin Origin (post-policy-fix browser) passes.
+	real := formNav("same-origin")
+	real["Origin"] = proxy
+	if code, _, body := doReq(t, "POST", proxy+"/files/upload",
+		upload, real); code != 200 {
+		t.Fatalf("same-origin real-Origin upload = %d %q", code, body)
+	}
+
+	// Origin: null is not blanket trust: cross-site, same-site
+	// (privileged dashboard origin), and missing Fetch Metadata
+	// all stay blocked, as does a foreign Origin even when Fetch
+	// Metadata claims same-origin.
+	for name, hdr := range map[string]map[string]string{
+		"null cross-site":  formNav("cross-site"),
+		"null same-site":   formNav("same-site"),
+		"null no metadata": {"Origin": "null", "Content-Type": "multipart/form-data; boundary=b"},
+		"foreign same-origin": func() map[string]string {
+			h := formNav("same-origin")
+			h["Origin"] = "http://attacker.example"
+			return h
+		}(),
+		"dashboard origin": func() map[string]string {
+			h := formNav("same-site")
+			h["Origin"] = ui
+			return h
+		}(),
+	} {
+		if code, _, body := doReq(t, "POST", proxy+"/files/upload",
+			upload, hdr); code != 403 {
+			t.Fatalf("%s upload = %d, want 403 (%q)", name, code, body)
+		}
+	}
+
+	// Privileged dashboard guard unchanged: Origin: null there is
+	// still refused even with same-origin Fetch Metadata.
+	code, _, body := doReq(t, "POST", ui+"/api/ui/settings", "{}", map[string]string{
+		"Origin": "null", "Sec-Fetch-Site": "same-origin",
+		"Content-Type": "application/json"})
+	if code != 403 || !strings.Contains(body, "cross-origin") {
+		t.Fatalf("privileged Origin:null = %d %q, want 403 cross-origin", code, body)
+	}
+}

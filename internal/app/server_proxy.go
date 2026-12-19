@@ -365,7 +365,11 @@ func writeServerProxyResponse(w http.ResponseWriter, r *http.Request,
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 	w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	// same-origin, not no-referrer: no-referrer nulls the Origin
+	// header on this page's own form POSTs (lights/upload), and
+	// the isolated-origin guard refuses Origin: null. See
+	// proxy_isolation.go.
+	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 
