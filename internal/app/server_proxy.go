@@ -19,6 +19,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"cyberman-command-center/internal/apiclient"
 	"errors"
 	"fmt"
@@ -112,6 +113,17 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 			"ok": false, "error": err.Error()})
 		return
 	}
+	// Upload lifecycle (see handleServerUpload): the transport's
+	// write goroutine reads the incoming body directly, so an
+	// early upstream response can leave it blocked on a stalled
+	// browser upload. Full-duplex lets us answer while the body
+	// is unread; expiring the read deadline unblocks that reader
+	// (closing r.Body would block on net/http's body mutex).
+	rc := http.NewResponseController(w)
+	interruptIncoming := func() { _ = rc.SetReadDeadline(time.Now()) }
+	if target == "/files/upload" {
+		_ = rc.EnableFullDuplex()
+	}
 	// Request body caps by route; content types the v5 pages use.
 	var body io.Reader
 	var uploadBody *cappedReader
@@ -124,6 +136,7 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 			capBytes = serverFileCap + (1 << 20)
 			timeout = 60 * time.Second
 			if !strings.HasPrefix(ct, "multipart/form-data") {
+				interruptIncoming()
 				writeJSON(w, 400, map[string]any{"ok": false,
 					"error": "upload must be multipart/form-data"})
 				return
@@ -146,6 +159,7 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 		if target == "/files/upload" {
 			release, ok := s.acquireDownloadBudget(w, r, serverFileCap)
 			if !ok {
+				interruptIncoming()
 				return
 			}
 			defer release()
@@ -154,6 +168,7 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 			// before any upstream contact; unknown-length is
 			// aborted by cappedReader one byte past the cap.
 			if r.ContentLength > capBytes {
+				interruptIncoming()
 				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
 					"ok": false, "error": "request body too large"})
 				return
@@ -194,8 +209,24 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("setup") == "1" {
 		upstream += "?setup=1"
 	}
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, upstream, body)
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	// interruptUpload stops a still-streaming upload once the
+	// upstream exchange no longer needs it: cancel kills the
+	// upstream connection, the read deadline unblocks the
+	// transport goroutine reading a stalled incoming body. It
+	// must not run before the upstream response body is read —
+	// cancel would abort that too — so the success path invokes
+	// it via writeServerProxyResponse's afterRead hook.
+	interruptUpload := func() {
+		if uploadBody != nil && !uploadBody.done.Load() {
+			cancel()
+			interruptIncoming()
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, r.Method, upstream, body)
 	if err != nil {
+		interruptUpload()
 		writeJSON(w, http.StatusBadGateway, map[string]any{
 			"ok": false, "error": serverOfflineMsg})
 		return
@@ -214,10 +245,18 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 	client := apiclient.PinnedHTTPClient(timeout,
 		s.settings.Get().ServerTLSFingerprint)
 	resp, err := client.Do(req)
+	clientCanceled := r.Context().Err() != nil
 	if err != nil {
-		if uploadBody != nil && uploadBody.over {
+		interruptUpload()
+		if uploadBody != nil && uploadBody.over.Load() {
+			interruptIncoming()
 			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
 				"ok": false, "error": "request body too large"})
+			return
+		}
+		if clientCanceled {
+			writeJSON(w, http.StatusBadGateway, map[string]any{
+				"ok": false, "error": "upload canceled"})
 			return
 		}
 		msg := serverOfflineMsg
@@ -234,6 +273,7 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 	// Redirects: never follow; rewrite only allowlisted relative
 	// targets back through the proxy, refuse anything else.
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		interruptUpload()
 		loc := resp.Header.Get("Location")
 		if u, err := url.Parse(loc); err == nil && u.Host == "" &&
 			u.Scheme == "" && proxyTarget(http.MethodGet, u.Path, u.Query()) != "" {
@@ -251,12 +291,13 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	if resp.StatusCode == http.StatusUnauthorized ||
 		resp.StatusCode == http.StatusForbidden {
+		interruptUpload()
 		writeJSON(w, resp.StatusCode, map[string]any{"ok": false,
 			"error": fmt.Sprintf("CybermanServer returned %d — token rejected; paste the current CybermanServer token in Settings and Save", resp.StatusCode)})
 		return
 	}
 
-	writeServerProxyResponse(w, r, resp, target, capBytes)
+	writeServerProxyResponse(w, r, resp, target, capBytes, interruptUpload)
 }
 
 // writeServerProxyResponse buffers the upstream body (bounded by
@@ -266,8 +307,11 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 // Buffering is bounded by the existing caps (HTML 2 MiB, files
 // 100 MiB matching CybermanServer's upload cap).
 func writeServerProxyResponse(w http.ResponseWriter, r *http.Request,
-	resp *http.Response, target string, capBytes int64) {
+	resp *http.Response, target string, capBytes int64, afterRead func()) {
 	if resp.ContentLength > capBytes {
+		if afterRead != nil {
+			afterRead()
+		}
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
 			"ok": false, "error": "CybermanServer response too large to proxy"})
 		return
@@ -282,6 +326,12 @@ func writeServerProxyResponse(w http.ResponseWriter, r *http.Request,
 	if r.Method != http.MethodHead {
 		var err error
 		data, err = readVerifiedBody(resp, capBytes)
+		if afterRead != nil {
+			// Response body is fully buffered (or failed); a
+			// still-streaming upload can now be interrupted
+			// before we write to the browser.
+			afterRead()
+		}
 		if err != nil {
 			if errors.Is(err, errBodyTooLarge) {
 				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
@@ -294,6 +344,9 @@ func writeServerProxyResponse(w http.ResponseWriter, r *http.Request,
 		}
 	}
 
+	if r.Method == http.MethodHead && afterRead != nil {
+		afterRead()
+	}
 	w.Header().Set("Content-Type", ctype)
 	if strings.HasPrefix(target, "/files/") && target != "/files/" {
 		// Rebuild disposition from the sanitized name; never

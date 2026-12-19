@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -77,11 +78,18 @@ func readVerifiedBody(resp *http.Response, capBytes int64) ([]byte, error) {
 // truncating, so a streamed upload that exceeds its cap aborts
 // the upstream request rather than delivering a partial file as
 // complete. It never buffers more than the caller's read buffer.
+//
+// Read runs on the HTTP transport's write goroutine while the
+// handler inspects over/done after client.Do returns — and Do can
+// return on an early upstream response while that goroutine is
+// still reading — so over/done/total are atomics. left is only
+// touched by the reading goroutine.
 type cappedReader struct {
 	r     io.Reader
 	left  int64 // bytes still allowed, including the +1 probe
-	total int64
-	over  bool
+	total atomic.Int64
+	over  atomic.Bool
+	done  atomic.Bool // underlying reader reached EOF
 }
 
 func newCappedReader(r io.Reader, limit int64) *cappedReader {
@@ -89,19 +97,22 @@ func newCappedReader(r io.Reader, limit int64) *cappedReader {
 }
 
 func (c *cappedReader) Read(p []byte) (int, error) {
-	if c.over {
+	if c.over.Load() {
 		return 0, errBodyTooLarge
 	}
 	if int64(len(p)) > c.left {
 		p = p[:c.left]
 	}
 	n, err := c.r.Read(p)
-	c.total += int64(n)
+	c.total.Add(int64(n))
 	c.left -= int64(n)
 	if c.left <= 0 {
 		// Consumed limit+1 bytes: definitively oversized.
-		c.over = true
+		c.over.Store(true)
 		return n, errBodyTooLarge
+	}
+	if err == io.EOF {
+		c.done.Store(true)
 	}
 	return n, err
 }

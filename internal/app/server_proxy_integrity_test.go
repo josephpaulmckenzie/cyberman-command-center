@@ -102,7 +102,7 @@ func TestServerProxyResponseIntegrity(t *testing.T) {
 			if tc.capB > 0 {
 				capUse = tc.capB
 			}
-			writeServerProxyResponse(rec, req, tc.resp, tc.target, capUse)
+			writeServerProxyResponse(rec, req, tc.resp, tc.target, capUse, nil)
 			if rec.Code != tc.wantCode {
 				t.Fatalf("code=%d want %d body=%q", rec.Code, tc.wantCode, rec.Body.String())
 			}
