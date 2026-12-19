@@ -254,8 +254,8 @@ func TestCaptureModeParsePersistEndpoint(t *testing.T) {
 // lists. Video time = photo/thumb (motion) time, size = mp4.
 
 func TestCaptureModeUI(t *testing.T) {
-	if version.Version != "1.10.3" {
-		t.Fatalf("version.Version = %q, want 1.10.3", version.Version)
+	if version.Version != "1.10.4" {
+		t.Fatalf("version.Version = %q, want 1.10.4", version.Version)
 	}
 	for _, want := range []string{
 		`aria-label="Phone camera capture mode"`,
