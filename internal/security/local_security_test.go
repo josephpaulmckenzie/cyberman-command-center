@@ -154,3 +154,48 @@ func TestLocalOnlyProxyNavigation(t *testing.T) {
 		t.Fatalf("normal status=%d", rec.Code)
 	}
 }
+
+func TestLocalOnlySameSiteHardening(t *testing.T) {
+	handler := LocalOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	tests := []struct {
+		name, method, host, site, origin string
+		want                             int
+	}{
+		{"same-origin GET", "GET", "127.0.0.1:8771", "same-origin", "http://127.0.0.1:8771", 204},
+		{"same-origin POST", "POST", "127.0.0.1:8771", "same-origin", "http://127.0.0.1:8771", 204},
+		{"same-site other loopback port", "GET", "127.0.0.1:8771", "same-site", "http://127.0.0.1:54321", 403},
+		{"same-site GET no Origin", "GET", "127.0.0.1:8771", "same-site", "", 403},
+		{"same-site POST no Origin", "POST", "127.0.0.1:8771", "same-site", "", 403},
+		{"cross-site GET", "GET", "127.0.0.1:8771", "cross-site", "", 403},
+		{"cross-site POST", "POST", "127.0.0.1:8771", "cross-site", "http://attacker.example", 403},
+		{"invalid Origin", "POST", "127.0.0.1:8771", "same-origin", "http://user@127.0.0.1:8771/path?x=1#frag", 403},
+		{"wrong port Origin", "POST", "127.0.0.1:8771", "", "http://127.0.0.1:9999", 403},
+		{"https Origin wrong scheme", "POST", "127.0.0.1:8771", "", "https://127.0.0.1:8771", 403},
+		{"wrong Host", "GET", "attacker.example", "same-origin", "", 403},
+		{"missing metadata and Origin curl", "GET", "127.0.0.1:8771", "", "", 204},
+		{"missing metadata POST curl", "POST", "127.0.0.1:8771", "", "", 204},
+		{"direct navigation none", "GET", "127.0.0.1:8771", "none", "", 204},
+		{"unknown fetch site", "GET", "127.0.0.1:8771", "banana", "", 403},
+		{"localhost vs 127 origin mismatch", "POST", "127.0.0.1:8771", "same-site", "http://localhost:8771", 403},
+		{"ipv6 same-origin", "GET", "[::1]:8771", "same-origin", "http://[::1]:8771", 204},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, "http://127.0.0.1:8771/api/ui/status", nil)
+			req.Host = tt.host
+			if tt.site != "" {
+				req.Header.Set("Sec-Fetch-Site", tt.site)
+			}
+			if tt.origin != "" {
+				req.Header.Set("Origin", tt.origin)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tt.want {
+				t.Fatalf("status=%d want %d body=%q", rec.Code, tt.want, rec.Body.String())
+			}
+		})
+	}
+}

@@ -338,6 +338,23 @@ a fingerprint-mismatch error means the server certificate changed
 "cross-site request blocked" means something other than a
 top-level navigation tried to use the proxy origin.
 
+### Privileged dashboard request boundary
+
+The dashboard origin (`127.0.0.1:8771`) rejects browser requests
+whose Fetch Metadata says `same-site` or `cross-site`: another
+port on `127.0.0.1` is same-site but cross-origin, so a hostile
+local page — or compromised content on the isolated proxy origin —
+cannot read status or invoke settings/device APIs. Only
+`same-origin` and `none` (typed address/bookmark) fetch metadata
+pass; any `Origin` header must exactly match the dashboard's
+scheme/host/port, and the Host must be loopback. Requests with
+neither Fetch Metadata nor Origin (curl and other non-browser
+local diagnostics) are allowed deliberately: any local process
+can reach the loopback listener directly, so this boundary is
+against browser pages, which send metadata/Origin that is checked
+strictly. Fetch Metadata is one signal, not the whole defense —
+it works together with Origin validation and the loopback bind.
+
 ### TLS migration: phone API + Mac agent
 
 Command Center already speaks pinned HTTPS to the phone API
