@@ -7,7 +7,6 @@ package app
 // this is controls in one pane, not a merge of the server onto the Mac.
 
 import (
-	"bytes"
 	"context"
 	"cyberman-command-center/internal/apiclient"
 	"encoding/json"
@@ -241,7 +240,11 @@ func (s *server) handleServerDownload(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleServerUpload accepts one multipart file (field "file", capped)
-// and forwards it to CybermanServer /files/upload.
+// and forwards it to CybermanServer /files/upload. The file is
+// streamed through an io.Pipe into the upstream multipart body:
+// no full-file copy is ever held in memory (previously the file
+// was read fully, then copied into a second multipart buffer,
+// doubling peak usage beyond the gate reservation).
 func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, 405, map[string]any{"ok": false, "error": "POST only"})
@@ -252,46 +255,95 @@ func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	r.Body = http.MaxBytesReader(w, r.Body, serverFileCap+(1<<20))
-	file, header, err := r.FormFile("file")
-	if err != nil {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "no file uploaded (100 MB max)"})
-		return
-	}
-	defer file.Close()
-	name := sanitizeServerFilename(filepath.Base(header.Filename))
-	if name == "" {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "bad file name"})
-		return
-	}
-	content, err := io.ReadAll(io.LimitReader(file, serverFileCap+1))
-	if err != nil || int64(len(content)) > serverFileCap {
-		writeJSON(w, 413, map[string]any{"ok": false, "error": "file too large (100 MB max)"})
-		return
-	}
 	base, err := s.serverBase()
 	if err != nil {
 		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	var body bytes.Buffer
-	mw := multipart.NewWriter(&body)
-	part, err := mw.CreateFormFile("file", name)
+	r.Body = http.MaxBytesReader(w, r.Body, serverFileCap+(1<<20))
+	mr, err := r.MultipartReader()
 	if err != nil {
-		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "no file uploaded (100 MB max)"})
 		return
 	}
-	_, _ = part.Write(content)
-	_ = mw.Close()
+	var part *multipart.Part
+	var name string
+	for {
+		p, err := mr.NextPart()
+		if err != nil {
+			break
+		}
+		if p.FormName() == "file" && p.FileName() != "" {
+			part = p
+			name = sanitizeServerFilename(filepath.Base(p.FileName()))
+			break
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(p, 64<<10))
+		_ = p.Close()
+	}
+	if part == nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "no file uploaded (100 MB max)"})
+		return
+	}
+	defer part.Close()
+	if name == "" {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "bad file name"})
+		return
+	}
+
+	pr, pw := io.Pipe()
+	mw := multipart.NewWriter(pw)
+	type writeResult struct {
+		size int64
+		err  error
+	}
+	done := make(chan writeResult, 1)
+	go func() {
+		fw, err := mw.CreateFormFile("file", name)
+		if err != nil {
+			_ = pw.CloseWithError(err)
+			done <- writeResult{0, err}
+			return
+		}
+		n, err := io.Copy(fw, io.LimitReader(part, serverFileCap+1))
+		if err == nil && n > serverFileCap {
+			err = errBodyTooLarge
+		}
+		if err == nil {
+			err = mw.Close() // final boundary
+		}
+		if err != nil {
+			_ = pw.CloseWithError(err)
+		} else {
+			_ = pw.Close()
+		}
+		done <- writeResult{n, err}
+	}()
+
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
 	client := apiclient.PinnedHTTPClient(60*time.Second, s.settings.Get().ServerTLSFingerprint)
-	req, err := http.NewRequest(http.MethodPost, base+"/files/upload", &body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/files/upload", pr)
 	if err != nil {
+		_ = pr.CloseWithError(err)
+		<-done
 		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	s.addServerAuth(req)
 	resp, err := client.Do(req)
+	// Unblock the writer goroutine whatever happened upstream,
+	// then collect its result: no leaked goroutine or pipe.
+	_ = pr.Close()
+	wr := <-done
+	if errors.Is(wr.err, errBodyTooLarge) {
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		writeJSON(w, 413, map[string]any{"ok": false, "error": "file too large (100 MB max)"})
+		return
+	}
 	if err != nil {
 		writeJSON(w, 200, map[string]any{"ok": false, "error": serverOfflineMsg})
 		return
@@ -302,5 +354,9 @@ func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": false, "error": fmt.Sprintf("CybermanServer upload returned %d", resp.StatusCode)})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "name": name, "size": len(content)})
+	if wr.err != nil {
+		writeJSON(w, 502, map[string]any{"ok": false, "error": "upload stream failed"})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "name": name, "size": wr.size})
 }

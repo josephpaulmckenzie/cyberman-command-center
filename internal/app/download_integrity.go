@@ -33,9 +33,35 @@ func readVerifiedBody(resp *http.Response, capBytes int64) ([]byte, error) {
 	if resp.ContentLength > capBytes {
 		return nil, errBodyTooLarge
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, capBytes+1))
-	if err != nil {
-		return nil, errBodyIncomplete
+	// Preallocate the full cap for gated (large) downloads so
+	// append growth never transiently holds old+new buffers and
+	// peak allocation stays within the gate reservation. Small
+	// exempt caps preallocate only what was declared.
+	hint := capBytes
+	if resp.ContentLength >= 0 {
+		hint = resp.ContentLength // exact; appends never regrow
+	} else if capBytes <= downloadGateThreshold {
+		hint = capBytes
+	}
+	data := make([]byte, 0, hint)
+	buf := make([]byte, 32<<10)
+	remaining := capBytes + 1
+	for remaining > 0 {
+		chunk := buf
+		if int64(len(chunk)) > remaining {
+			chunk = chunk[:remaining]
+		}
+		n, err := resp.Body.Read(chunk)
+		if n > 0 {
+			data = append(data, chunk[:n]...)
+			remaining -= int64(n)
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, errBodyIncomplete
+		}
 	}
 	if int64(len(data)) > capBytes {
 		return nil, errBodyTooLarge
@@ -44,6 +70,40 @@ func readVerifiedBody(resp *http.Response, capBytes int64) ([]byte, error) {
 		return nil, errBodyIncomplete
 	}
 	return data, nil
+}
+
+// cappedReader streams at most limit bytes; one byte beyond the
+// limit fails the read with errBodyTooLarge instead of silently
+// truncating, so a streamed upload that exceeds its cap aborts
+// the upstream request rather than delivering a partial file as
+// complete. It never buffers more than the caller's read buffer.
+type cappedReader struct {
+	r     io.Reader
+	left  int64 // bytes still allowed, including the +1 probe
+	total int64
+	over  bool
+}
+
+func newCappedReader(r io.Reader, limit int64) *cappedReader {
+	return &cappedReader{r: r, left: limit + 1}
+}
+
+func (c *cappedReader) Read(p []byte) (int, error) {
+	if c.over {
+		return 0, errBodyTooLarge
+	}
+	if int64(len(p)) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.r.Read(p)
+	c.total += int64(n)
+	c.left -= int64(n)
+	if c.left <= 0 {
+		// Consumed limit+1 bytes: definitively oversized.
+		c.over = true
+		return n, errBodyTooLarge
+	}
+	return n, err
 }
 
 // --- Concurrent large-download memory budget ---
@@ -62,11 +122,17 @@ func readVerifiedBody(resp *http.Response, capBytes int64) ([]byte, error) {
 // request rolls back any partial acquisition (no leaked slots).
 //
 // Budget math: 128 MiB total. One 100 MiB file download leaves
-// room for thumbnails (10 MiB) / alert clips (25 MiB); a second
+// 28 MiB — room for one 25 MiB alert clip OR up to two 10 MiB
+// thumbnails, not all three (100+25+10=135 > 128). A second
 // concurrent 100 MiB download waits briefly, then 503s with
-// Retry-After. Disk spooling was rejected: temp-file lifecycle,
-// cleanup, and disk-fill risks on the user's Mac outweigh the
-// benefit at this scale; the memory bound is explicit instead.
+// Retry-After. Uploads stream (io.Pipe / direct body forwarding)
+// with only small fixed buffers, yet still reserve their full
+// 100 MiB cap, so their actual peak is far below the reservation
+// and the budget remains a conservative bound on gated buffering.
+// Disk spooling was rejected: temp-file lifecycle, cleanup, and
+// disk-fill risks on the user's Mac outweigh the benefit at this
+// scale; the memory bound is explicit instead. (Ungated small
+// HTML/JSON buffers are capped at <=2 MiB each by their handlers.)
 const (
 	downloadGateBudget    = 128 << 20
 	downloadGateThreshold = 2 << 20 // HTML/JSON caps stay exempt
