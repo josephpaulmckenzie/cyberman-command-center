@@ -106,3 +106,51 @@ func TestLocalOnlyAllowsNonBrowserLoopbackClients(t *testing.T) {
 		t.Fatalf("status=%d body=%q", rec.Code, rec.Body.String())
 	}
 }
+
+func TestLocalOnlyProxyNavigation(t *testing.T) {
+	handler := LocalOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	tests := []struct {
+		name, method, path, mode, dest, origin string
+		want                                   int
+	}{
+		{"cross-site navigate dashboard", "GET", "/api/ui/server/proxy/", "navigate", "document", "", 204},
+		{"cross-site navigate lights empty dest", "GET", "/api/ui/server/proxy/lights/", "navigate", "", "", 204},
+		{"cross-site navigate head", "HEAD", "/api/ui/server/proxy/", "navigate", "document", "", 204},
+		{"cross-site fetch blocked", "GET", "/api/ui/server/proxy/", "cors", "empty", "", 403},
+		{"cross-site iframe blocked", "GET", "/api/ui/server/proxy/", "navigate", "iframe", "", 403},
+		{"cross-site post blocked", "POST", "/api/ui/server/proxy/lights/", "navigate", "document", "", 403},
+		{"cross-site navigate non-proxy blocked", "GET", "/api/ui/status", "navigate", "document", "", 403},
+		{"cross-site navigate proxy-lookalike blocked", "GET", "/api/ui/server/proxyevil/", "navigate", "document", "", 403},
+		{"evil origin still blocked", "GET", "/api/ui/server/proxy/", "navigate", "document", "http://attacker.example", 403},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, "http://127.0.0.1:8771"+tt.path, nil)
+			req.Host = "127.0.0.1:8771"
+			req.Header.Set("Sec-Fetch-Site", "cross-site")
+			req.Header.Set("Sec-Fetch-Mode", tt.mode)
+			if tt.dest != "" {
+				req.Header.Set("Sec-Fetch-Dest", tt.dest)
+			}
+			if tt.origin != "" {
+				req.Header.Set("Origin", tt.origin)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tt.want {
+				t.Fatalf("status=%d want %d body=%q", rec.Code, tt.want, rec.Body.String())
+			}
+		})
+	}
+	// Normal same-origin request still 204.
+	req := httptest.NewRequest("GET", "http://127.0.0.1:8771/api/ui/server/proxy/", nil)
+	req.Host = "127.0.0.1:8771"
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("normal status=%d", rec.Code)
+	}
+}
