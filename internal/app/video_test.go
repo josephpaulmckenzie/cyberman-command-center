@@ -371,8 +371,8 @@ func TestVideoUIStrings(t *testing.T) {
 			t.Errorf("UI missing %q", want)
 		}
 	}
-	if version.Version != "1.9.1" {
-		t.Fatalf("version.Version = %q, want 1.9.1", version.Version)
+	if version.Version != "1.9.2" {
+		t.Fatalf("version.Version = %q, want 1.9.2", version.Version)
 	}
 }
 
