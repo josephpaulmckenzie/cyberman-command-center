@@ -350,6 +350,12 @@ type Camera struct {
 	// to prove the lifecycle lock is held across launch);
 	// nil = cmd.Start.
 	startCmdFn func(cmd *exec.Cmd) error
+	// armedChangedFn, when set (tests only; nil in production),
+	// is called by SetArmed after the armed intent is recorded
+	// under mu and mu is released, so concurrency tests can
+	// deterministically observe intent updates instead of
+	// polling Status.
+	armedChangedFn func(on bool)
 	// clipDir is where clips/thumbnails/retention live;
 	// nil = SnapshotsDir (same dir SaveSnapshotLocal uses).
 	clipDir func() string
@@ -416,6 +422,9 @@ func (c *Camera) SetArmed(on bool) string {
 		c.gate = motionGate{cooldownMs: 60_000, needed: 2}
 	}
 	c.mu.Unlock()
+	if c.armedChangedFn != nil {
+		c.armedChangedFn(on)
+	}
 	if !on {
 		// Disarm during recording: finalize the partial clip
 		// (>= ~2s of frames) or discard it with a note.
