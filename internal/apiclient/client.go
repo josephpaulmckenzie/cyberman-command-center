@@ -204,9 +204,30 @@ func FetchSection(c *Client, path string) Section {
 	return Section{Connected: true, Data: data}
 }
 
+// ClassifyTransport distinguishes the four TLS states for
+// diagnostics: legacy HTTP (no fingerprint configured), pinned
+// HTTPS (configured and working), configured-but-unavailable, and
+// fingerprint mismatch. A configured fingerprint never downgrades.
+func ClassifyTransport(fingerprint string, err error) string {
+	if strings.TrimSpace(fingerprint) == "" {
+		return "http-legacy"
+	}
+	if err == nil {
+		return "https-pinned"
+	}
+	if strings.Contains(err.Error(), "certificate fingerprint mismatch") ||
+		strings.Contains(err.Error(), "server presented no certificate") {
+		return "https-pin-mismatch"
+	}
+	return "https-configured-unavailable"
+}
+
 func FriendlyErr(err error) string {
 	s := err.Error()
 	switch {
+	case strings.Contains(s, "certificate fingerprint mismatch"),
+		strings.Contains(s, "server presented no certificate"):
+		return "TLS fingerprint mismatch — certificate does not match the saved fingerprint; re-pair it in Settings (no HTTP fallback was attempted)"
 	case strings.Contains(s, "connection refused"):
 		return "not running / wrong port"
 	case strings.Contains(s, "no such host"), strings.Contains(s, "i/o timeout"), strings.Contains(s, "deadline"):
