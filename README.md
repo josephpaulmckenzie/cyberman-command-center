@@ -278,6 +278,7 @@ then those two legacy endpoints remain plain HTTP on the LAN
 | Mac -> CybermanMac agent (:8765) | HTTPS pinned iff `macTlsFingerprint` set, else legacy HTTP | Agent does not serve TLS yet; same migration as phone. |
 | Mac -> CybermanServer (:8000, iPhone): status/files, uploads, alert proxy, browser dashboard/lights proxy | HTTPS pinned iff `serverTlsFingerprint` set, else legacy HTTP; bearer <redacted> iff `serverToken` set | CybermanServer v5: paste token + fingerprint into dashboard Settings, Save, Test CybermanServer. Token never shown back. Pre-v5 = plain HTTP, no password. Never port-forward :8000. |
 | Dashboard UI (:8771) | HTTP on 127.0.0.1 only, Origin/Host checked | Loopback only; not reachable from the LAN. |
+| CybermanServer browser proxy (ephemeral loopback port) | HTTP on 127.0.0.1 only, isolated origin, strict Host/CSP/fetch-metadata | Serves only allowlisted CybermanServer pages; no Command Center APIs. Never port-forward. |
 | Lyrics/artwork lookups | HTTPS to public APIs | No tokens sent. |
 
 `/api/ui/status` reports this as `transportSecurity`
@@ -285,26 +286,57 @@ then those two legacy endpoints remain plain HTTP on the LAN
 `http-legacy`) without exposing any token, so the current state
 is visible in diagnostics.
 
-### CybermanServer v5 browser access (authenticated proxy)
+### CybermanServer v5 browser access (isolated-origin proxy)
 
-The dashboard's **Open dashboard** / **Open lights** links go to
-Command Center's own `/api/ui/server/proxy/` route, not directly to
-the iPhone. Browser navigation cannot attach an `Authorization`
-header, so Command Center attaches the saved `serverToken`
-server-side and forwards only an allowlist of CybermanServer paths
-(`/`, `/lights/`, `/files/`, `/files/<name>`, `/api/status`,
+The dashboard's **Open dashboard** / **Open lights** links do not
+go directly to the iPhone, and proxied CybermanServer pages are
+**not** served from the Command Center dashboard origin
+(`127.0.0.1:8771`). Upstream HTML is untrusted: if it executed on
+the dashboard origin, script in it could call same-origin
+settings/device APIs. Instead Command Center starts a dedicated
+proxy listener bound to `127.0.0.1` on an ephemeral port (a
+separate browser origin, different every restart; the dashboard
+learns it from `serverProxyOrigin` in `/api/ui/status`). Only the
+allowlisted proxy handler is registered there — no settings,
+phone, Mac, camera, or clipboard routes exist on that origin —
+with strict Host validation, fetch-metadata/Origin checks (only
+top-level navigation may arrive cross-site; POSTs must be
+same-origin), a strict CSP (`frame-ancestors 'none'`,
+`object-src 'none'`, `base-uri 'none'`, `form-action 'self'`,
+`connect-src 'self'`), frame denial, and no cookies set or
+forwarded in either direction. The listener is loopback-only and
+must never be port-forwarded; if it cannot start, the links stay
+disabled rather than falling back to the dashboard origin.
+
+Browser navigation cannot attach an `Authorization` header, so
+Command Center attaches the saved `serverToken` server-side and
+forwards only an allowlist of CybermanServer paths (`/`,
+`/lights/`, `/files/`, `/files/<name>`, `/api/status`,
 `/api/files`, `/api/lights/status`, `POST /lights/`, `POST
 /api/lights`, `POST /files/upload`) to the configured host/port,
-honoring the saved TLS fingerprint pin. The token never reaches
-browser JavaScript, HTML, URLs, or error messages; browser-supplied
+honoring the saved TLS fingerprint pin (mismatch fails closed,
+no HTTP fallback). The token never reaches browser JavaScript,
+HTML, URLs, storage, or error messages; browser-supplied
 cookies/credentials are not forwarded; redirects are not followed
-(only allowlisted relative targets are rewritten through the
-proxy); request/response bodies are capped and timed out. The
-server's own `/login`/`/logout` pages are not proxied — auth is
-handled by Command Center. Direct browser access to
+(only allowlisted relative targets pass through); request/response
+bodies are capped and timed out; download filenames/disposition
+are rebuilt from sanitized names. Intentionally unavailable
+across the isolation boundary: the server's own `/login`/`/logout`
+pages (auth is handled server-side), arbitrary upstream paths,
+framing the proxied pages, and any access from proxied content
+back into Command Center APIs. Direct browser access to
 `https://<iphone>:8000/` still works with the server's login page
 (token pasted once, 30-day cookie), but the proxy needs no
 certificate-warning click-through.
+
+Troubleshooting: if Open dashboard/lights does nothing, check the
+startup log for "CybermanServer browser proxy (isolated origin)"
+— a bind failure disables the links. A 401 page means the saved
+token is stale (paste the current one in Settings, Save, Test);
+a fingerprint-mismatch error means the server certificate changed
+(verify the new fingerprint on the server before re-pinning);
+"cross-site request blocked" means something other than a
+top-level navigation tried to use the proxy origin.
 
 ### TLS migration: phone API + Mac agent
 

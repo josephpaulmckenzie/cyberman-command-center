@@ -115,9 +115,9 @@ func TestLocalOnlyProxyNavigation(t *testing.T) {
 		name, method, path, mode, dest, origin string
 		want                                   int
 	}{
-		{"cross-site navigate dashboard", "GET", "/api/ui/server/proxy/", "navigate", "document", "", 204},
-		{"cross-site navigate lights empty dest", "GET", "/api/ui/server/proxy/lights/", "navigate", "", "", 204},
-		{"cross-site navigate head", "HEAD", "/api/ui/server/proxy/", "navigate", "document", "", 204},
+		{"cross-site navigate dashboard", "GET", "/api/ui/server/proxy/", "navigate", "document", "", 403},
+		{"cross-site navigate lights empty dest", "GET", "/api/ui/server/proxy/lights/", "navigate", "", "", 403},
+		{"cross-site navigate head", "HEAD", "/api/ui/server/proxy/", "navigate", "document", "", 403},
 		{"cross-site fetch blocked", "GET", "/api/ui/server/proxy/", "cors", "empty", "", 403},
 		{"cross-site iframe blocked", "GET", "/api/ui/server/proxy/", "navigate", "iframe", "", 403},
 		{"cross-site post blocked", "POST", "/api/ui/server/proxy/lights/", "navigate", "document", "", 403},

@@ -37,11 +37,12 @@ type server struct {
 	macCam         *camera.Camera
 	lyrics         *music.LyricsClient
 	artwork        *music.ArtworkClient
-	alertsDir      string    // snapshots dir override (tests); "" = ~/.cyberman-command-center/snapshots
-	videoRun       osaRunner // osascript runner override (tests); nil = real osascript
-	videoGOOS      string    // GOOS override (tests); "" = runtime.GOOS
-	videoPollSleep func()    // poll delay override (tests); nil = 100ms
-	lanFingerprint string    // SHA-256 pin of the LAN TLS cert ("" until Run loads it)
+	alertsDir      string      // snapshots dir override (tests); "" = ~/.cyberman-command-center/snapshots
+	videoRun       osaRunner   // osascript runner override (tests); nil = real osascript
+	videoGOOS      string      // GOOS override (tests); "" = runtime.GOOS
+	videoPollSleep func()      // poll delay override (tests); nil = 100ms
+	lanFingerprint string      // SHA-256 pin of the LAN TLS cert ("" until Run loads it)
+	proxy          *proxyState // isolated CybermanServer proxy origin (proxy_isolation.go)
 }
 
 func (s *server) phoneClient() *apiclient.Client {
@@ -153,7 +154,7 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 			mac = apiclient.Section{Connected: false, Reason: apiclient.FriendlyErr(err)}
 		}
 	}
-	writeJSON(w, 200, map[string]any{"phone": phone, "mac": mac, "lights": lights, "settings": st.PublicView(), "lanTlsFingerprint": s.lanFingerprint, "transportSecurity": map[string]string{"phone": apiclient.TransportSecurity(st.PhoneTLSFingerprint), "mac": apiclient.TransportSecurity(st.MacTLSFingerprint), "server": apiclient.TransportSecurity(st.ServerTLSFingerprint), "lanCamera": "https-pinned"}, "macCamera": s.macCam.Status(), "system": system.Collect(), "server": s.serverSection()})
+	writeJSON(w, 200, map[string]any{"phone": phone, "mac": mac, "lights": lights, "settings": st.PublicView(), "lanTlsFingerprint": s.lanFingerprint, "transportSecurity": map[string]string{"phone": apiclient.TransportSecurity(st.PhoneTLSFingerprint), "mac": apiclient.TransportSecurity(st.MacTLSFingerprint), "server": apiclient.TransportSecurity(st.ServerTLSFingerprint), "lanCamera": "https-pinned"}, "macCamera": s.macCam.Status(), "system": system.Collect(), "server": s.serverSection(), "serverProxyOrigin": s.proxyOrigin()})
 }
 
 // Allowlisted phone-API proxy: Command Center can drive every spec'd
@@ -287,24 +288,9 @@ func (s *server) handleClips(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "clips": s.clips.List(r.URL.Query().Get("q"), 20)})
 }
 
-// Run starts Command Center (called by cmd/command-center).
-func Run() {
-	dir := config.Dir()
-	settings, err := config.Load(filepath.Join(dir, "config.json"))
-	if err != nil {
-		log.Fatal(err)
-	}
-	clips, err := clipboard.Load(filepath.Join(dir, "clips.json"))
-	if err != nil {
-		log.Fatal(err)
-	}
-	s := &server{settings: settings, clips: clips, macCam: camera.New(), lyrics: music.NewLyricsClient(), artwork: music.NewArtworkClient()}
-	s.macCam.Notify = s.notifyPhone
-	s.macCam.SaveSnapshot = camera.SaveSnapshotLocal
-	s.macCam.Upload = s.uploadToServer
-	s.macCam.DevicePref = func() int { return settings.Get().MacCameraDevice }
-	s.macCam.SetSensitivity(settings.Get().MacCameraSensitivity)
-	s.macCam.SetCaptureMode(settings.Get().MacCameraCaptureMode)
+// uiMux is the privileged dashboard route table. It deliberately
+// contains no CybermanServer proxy routes (origin isolation).
+func (s *server) uiMux() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -329,8 +315,9 @@ func Run() {
 	mux.HandleFunc("/api/ui/server/files", security.MethodOnly(http.MethodGet, s.handleServerFiles))
 	mux.HandleFunc("/api/ui/server/download", security.MethodOnly(http.MethodGet, s.handleServerDownload))
 	mux.HandleFunc("/api/ui/server/upload", security.MethodOnly(http.MethodPost, s.handleServerUpload))
-	mux.HandleFunc("/api/ui/server/proxy", s.handleServerProxy)
-	mux.HandleFunc("/api/ui/server/proxy/", s.handleServerProxy)
+	// NOTE: no CybermanServer proxy routes here. Proxied upstream
+	// HTML is untrusted and must never execute on this privileged
+	// origin; it lives on the isolated listener (proxy_isolation.go).
 	mux.HandleFunc("/api/camera/alerts", security.MethodOnly(http.MethodGet, s.handleCameraAlerts))
 	mux.HandleFunc("/api/camera/alert/local", security.MethodOnly(http.MethodGet, s.handleCameraAlertLocal))
 	mux.HandleFunc("/api/camera/alert/server", security.MethodOnly(http.MethodGet, s.handleCameraAlertServer))
@@ -339,6 +326,37 @@ func Run() {
 	mux.HandleFunc("/api/ui/video/mac/status", security.MethodOnly(http.MethodGet, s.handleMacVideoStatus))
 	mux.HandleFunc("/api/ui/lyrics", security.MethodOnly(http.MethodGet, s.handleLyrics))
 	mux.HandleFunc("/api/ui/artwork", security.MethodOnly(http.MethodGet, s.handleArtwork))
+
+	return security.LocalOnly(mux)
+}
+
+// Run starts Command Center (called by cmd/command-center).
+func Run() {
+	dir := config.Dir()
+	settings, err := config.Load(filepath.Join(dir, "config.json"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	clips, err := clipboard.Load(filepath.Join(dir, "clips.json"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	s := &server{settings: settings, clips: clips, macCam: camera.New(), lyrics: music.NewLyricsClient(), artwork: music.NewArtworkClient()}
+	s.macCam.Notify = s.notifyPhone
+	s.macCam.SaveSnapshot = camera.SaveSnapshotLocal
+	s.macCam.Upload = s.uploadToServer
+	s.macCam.DevicePref = func() int { return settings.Get().MacCameraDevice }
+	s.macCam.SetSensitivity(settings.Get().MacCameraSensitivity)
+	s.macCam.SetCaptureMode(settings.Get().MacCameraCaptureMode)
+	// Isolated CybermanServer browser proxy (own loopback origin).
+	// Failure disables Open dashboard/lights; never falls back to
+	// the privileged origin.
+	if origin, err := s.startProxyListener(); err != nil {
+		fmt.Println("CybermanServer browser proxy unavailable:", err)
+	} else {
+		fmt.Println("CybermanServer browser proxy (isolated origin):", origin,
+			"(loopback only, never port-forward)")
+	}
 
 	// LAN Mac-camera endpoint for the Android dashboard (camera
 	// routes only, Mac-token auth — see lan.go). TLS only, pinned
@@ -391,7 +409,7 @@ func Run() {
 		_ = exec.Command("open", url).Start()
 	}
 	uiServer := &http.Server{
-		Addr: addr, Handler: security.LocalOnly(mux),
+		Addr: addr, Handler: s.uiMux(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
