@@ -81,7 +81,9 @@ func startFlowingUpload(t *testing.T, url string) *flowingUpload {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
-	req.ContentLength = -1
+	// Declared length like browser FormData (see
+	// startStalledUpload): streams upstream immediately.
+	req.ContentLength = multipartFramingLen(mw.Boundary(), "flowing.bin") + (10 << 20)
 	go func() {
 		resp, err := http.DefaultClient.Do(req)
 		fu.result <- uploadClientResult{resp, err}
@@ -265,17 +267,17 @@ func TestUploadMalformedMultipartRejected(t *testing.T) {
 		t.Fatalf("truncated multipart: %d %q", code, body)
 	}
 	waitHandlerDone(t, handlerDone, "truncated multipart")
-	// Truncation is only discoverable at EOF, after the valid
-	// file-part header has already started streaming upstream
-	// (the bounded-memory design; buffering/spooling the whole
-	// file to pre-validate was explicitly rejected). So the
-	// isolation guarantee here is not zero contact but zero
-	// acceptance: exactly one aborted contact, no complete
-	// file received upstream, and the handler above returned
-	// 502 ok:false rather than the upstream response. The
-	// pre-validation malformed cases above assert hits==0.
-	if got := upstreamHits.Load(); got != 1 {
-		t.Fatalf("truncated multipart: upstream contacts=%d, want exactly 1 aborted contact", got)
+	// The declared length includes a closing boundary that
+	// never arrives, so the producer's size verification aborts
+	// the stream; depending on scheduling that abort lands
+	// before or after the upstream request starts. Either way
+	// the isolation guarantee is zero acceptance: at most one
+	// aborted contact, no complete file received upstream, and
+	// the handler above returned 502 ok:false rather than the
+	// upstream response. The pre-validation malformed cases
+	// above assert hits==0.
+	if got := upstreamHits.Load(); got > 1 {
+		t.Fatalf("truncated multipart: upstream contacts=%d, want at most 1 aborted contact", got)
 	}
 	if got := upstreamComplete.Load(); got != 0 {
 		t.Fatalf("truncated multipart: upstream accepted %d complete file(s), want 0", got)
@@ -288,8 +290,8 @@ func TestUploadMalformedMultipartRejected(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"ok":true`) {
 		t.Fatalf("valid upload after malformed failures: %d %q", rec.Code, rec.Body.String())
 	}
-	if got := upstreamHits.Load(); got != 2 {
-		t.Fatalf("valid upload after malformed failures: upstream hits=%d, want 2 (1 aborted truncated + 1 valid)", got)
+	if got := upstreamHits.Load(); got < 1 || got > 2 {
+		t.Fatalf("valid upload after malformed failures: upstream hits=%d, want 1-2 (valid + optional aborted truncated)", got)
 	}
 	if got := upstreamComplete.Load(); got != 1 {
 		t.Fatalf("valid upload after malformed failures: upstream complete=%d, want exactly 1", got)

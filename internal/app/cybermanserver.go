@@ -7,6 +7,7 @@ package app
 // this is controls in one pane, not a merge of the server onto the Mac.
 
 import (
+	"bytes"
 	"context"
 	"cyberman-command-center/internal/apiclient"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -240,12 +242,66 @@ func (s *server) handleServerDownload(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
+// uploadPrefixReader counts bytes consumed from the incoming
+// body. While throttled it returns at most one byte per Read:
+// mime/multipart buffers through a bufio.Reader, and with
+// single-byte underlying reads that buffer can never read ahead
+// into the file content, so the count at the moment NextPart
+// returns the file part is exactly the incoming multipart
+// prefix length (boundary line + part headers). Throttling is
+// lifted before the file content itself is read, so the upload
+// proper streams at full speed.
+type uploadPrefixReader struct {
+	r        io.Reader
+	n        atomic.Int64
+	throttle atomic.Bool
+}
+
+func (u *uploadPrefixReader) Read(p []byte) (int, error) {
+	if u.throttle.Load() && len(p) > 1 {
+		p = p[:1]
+	}
+	n, err := u.r.Read(p)
+	u.n.Add(int64(n))
+	return n, err
+}
+
+// uploadDeadlineReader refreshes the incoming read deadline
+// before every Read while spooling an unknown-length upload, so
+// a stalled client cannot hold the gate forever. Client
+// cancellation still interrupts immediately via the handler's
+// watcher expiring the deadline.
+type uploadDeadlineReader struct {
+	rc *http.ResponseController
+	r  io.Reader
+}
+
+func (d uploadDeadlineReader) Read(p []byte) (int, error) {
+	_ = d.rc.SetReadDeadline(time.Now().Add(uploadSpoolStallTimeout))
+	return d.r.Read(p)
+}
+
+const uploadSpoolStallTimeout = 60 * time.Second
+
+var errUploadSizeMismatch = errors.New("upload size does not match declared length")
+
 // handleServerUpload accepts one multipart file (field "file", capped)
-// and forwards it to CybermanServer /files/upload. The file is
-// streamed through an io.Pipe into the upstream multipart body:
-// no full-file copy is ever held in memory (previously the file
-// was read fully, then copied into a second multipart buffer,
-// doubling peak usage beyond the gate reservation).
+// and forwards it to CybermanServer /files/upload. CybermanServer
+// requires an upstream Content-Length (411 without one), so the
+// file size must be known before the upstream request starts:
+//
+//   - Declared incoming length, file part first (the browser
+//     FormData shape): file size = Content-Length minus the
+//     measured incoming multipart prefix and the closing-boundary
+//     suffix, and the file streams through an io.Pipe exactly as
+//     before — no full-file copy in memory. The producer verifies
+//     the streamed byte count against the derived size, so a
+//     framing mismatch aborts instead of silently truncating.
+//   - Unknown incoming length (or parts before the file): the
+//     file part is spooled to a bounded (100 MiB cap), 0600
+//     temporary file first, then streamed from disk with its
+//     exact size. Memory stays bounded either way; the gate
+//     reservation is held throughout.
 //
 // Lifecycle: the producer goroutine can block in two places —
 // writing to the pipe (upstream stopped reading) or reading the
@@ -312,6 +368,9 @@ func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, serverFileCap+(1<<20))
+	counter := &uploadPrefixReader{r: r.Body}
+	counter.throttle.Store(true)
+	r.Body = io.NopCloser(counter)
 	mr, err := r.MultipartReader()
 	if err != nil {
 		interruptIncoming()
@@ -320,6 +379,7 @@ func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	var part *multipart.Part
 	var name string
+	precedingParts := false
 	for {
 		p, err := mr.NextPart()
 		if err != nil {
@@ -330,8 +390,11 @@ func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
 			name = sanitizeServerFilename(filepath.Base(p.FileName()))
 			break
 		}
+		precedingParts = true
+		counter.throttle.Store(false)
 		_, _ = io.Copy(io.Discard, io.LimitReader(p, 64<<10))
 		_ = p.Close()
+		counter.throttle.Store(true)
 	}
 	if part == nil {
 		interruptIncoming()
@@ -343,6 +406,68 @@ func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
 		interruptIncoming()
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "bad file name"})
 		return
+	}
+	prefixLen := counter.n.Load()
+	counter.throttle.Store(false)
+
+	// Determine the exact file size before contacting upstream:
+	// CybermanServer rejects uploads without Content-Length.
+	var source io.Reader = part
+	var fileSize int64
+	_, mediaParams, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	boundary := mediaParams["boundary"]
+	derived := false
+	if r.ContentLength >= 0 && !precedingParts && boundary != "" {
+		suffixLen := int64(len("\r\n--" + boundary + "--\r\n"))
+		if size := r.ContentLength - prefixLen - suffixLen; size >= 0 {
+			fileSize, derived = size, true
+		}
+	}
+	if derived && fileSize > serverFileCap {
+		interruptIncoming()
+		writeJSON(w, 413, map[string]any{"ok": false, "error": "file too large (100 MB max)"})
+		return
+	}
+	if !derived {
+		// Unknown length: spool the file part to a bounded
+		// temporary file (0600, removed on every return path)
+		// so its exact size is known without holding it in
+		// memory. Oversized and truncated uploads are rejected
+		// here, before any upstream contact.
+		tmp, err := os.CreateTemp("", "cc-upload-*")
+		if err != nil {
+			interruptIncoming()
+			writeJSON(w, 500, map[string]any{"ok": false, "error": "upload spool failed"})
+			return
+		}
+		defer func() {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}()
+		n, copyErr := io.Copy(tmp, io.LimitReader(
+			uploadDeadlineReader{rc: rc, r: part}, serverFileCap+1))
+		_ = rc.SetReadDeadline(time.Time{}) // clear spool deadline
+		var maxErr *http.MaxBytesError
+		if n > serverFileCap || errors.As(copyErr, &maxErr) {
+			interruptIncoming()
+			writeJSON(w, 413, map[string]any{"ok": false, "error": "file too large (100 MB max)"})
+			return
+		}
+		if copyErr != nil {
+			interruptIncoming()
+			if r.Context().Err() != nil {
+				writeJSON(w, 200, map[string]any{"ok": false, "error": "upload canceled"})
+			} else {
+				writeJSON(w, 502, map[string]any{"ok": false, "error": "upload stream failed"})
+			}
+			return
+		}
+		if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+			interruptIncoming()
+			writeJSON(w, 500, map[string]any{"ok": false, "error": "upload spool failed"})
+			return
+		}
+		source, fileSize = tmp, n
 	}
 
 	pr, pw := io.Pipe()
@@ -360,10 +485,23 @@ func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
 		fw, err := mw.CreateFormFile("file", name)
 		var n int64
 		if err == nil {
-			n, err = io.Copy(fw, io.LimitReader(part, serverFileCap+1))
+			// One byte past the known size detects a declared
+			// length that understated the real file; the cap
+			// check below still wins for oversized files.
+			limit := fileSize + 1
+			if limit > serverFileCap+1 {
+				limit = serverFileCap + 1
+			}
+			n, err = io.Copy(fw, io.LimitReader(source, limit))
 		}
 		if err == nil && n > serverFileCap {
 			err = errBodyTooLarge
+		}
+		if err == nil && n != fileSize {
+			// Declared length/framing did not match the actual
+			// file: abort rather than deliver a truncated or
+			// padded upload under a wrong Content-Length.
+			err = errUploadSizeMismatch
 		}
 		var maxErr *http.MaxBytesError
 		if errors.Is(err, errBodyTooLarge) || errors.As(err, &maxErr) {
@@ -393,6 +531,18 @@ func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
+	// Exact upstream Content-Length (CybermanServer 411s
+	// without one): file size plus the outgoing multipart
+	// framing, measured with a dummy writer using the same
+	// boundary and filename so header escaping is accounted
+	// for exactly. The incoming length is never copied — its
+	// framing (boundary, headers, filename) may differ.
+	var framing bytes.Buffer
+	dummy := multipart.NewWriter(&framing)
+	_ = dummy.SetBoundary(mw.Boundary())
+	_, _ = dummy.CreateFormFile("file", name)
+	_ = dummy.Close()
+	req.ContentLength = fileSize + int64(framing.Len())
 	s.addServerAuth(req)
 	resp, err := client.Do(req)
 	// Snapshot client cancellation now, before interrupting the
