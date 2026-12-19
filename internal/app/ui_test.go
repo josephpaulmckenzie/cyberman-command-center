@@ -136,8 +136,8 @@ func TestRenderUIStampsSingleVersionEverywhere(t *testing.T) {
 			t.Fatalf("rendered UI missing %q", want)
 		}
 	}
-	if version.Version != "1.10.2" {
-		t.Fatalf("version.Version = %q, want 1.10.2", version.Version)
+	if version.Version != "1.10.3" {
+		t.Fatalf("version.Version = %q, want 1.10.3", version.Version)
 	}
 	if !strings.Contains(music.UserAgent, "CybermanCommandCenter/"+version.Version) {
 		t.Fatalf("music.UserAgent %q does not derive from version.Version", music.UserAgent)
@@ -195,8 +195,8 @@ func TestCameraCardsNoExplanatoryTextLiveViewNaming(t *testing.T) {
 	if strings.Contains(cameras, `class="note"`) {
 		t.Fatal("camera cards still contain an explanatory .note paragraph")
 	}
-	if version.Version != "1.10.2" {
-		t.Fatalf("version.Version = %q, want 1.10.2", version.Version)
+	if version.Version != "1.10.3" {
+		t.Fatalf("version.Version = %q, want 1.10.3", version.Version)
 	}
 }
 
@@ -273,8 +273,8 @@ func TestCameraStatusOneLinerDetailsRealButtons(t *testing.T) {
 		idx(`onclick="macPreview(true)"`) < idx(`id="macRecentAlerts"`)) {
 		t.Fatal("Mac Live view button / Recent alerts strip placement wrong")
 	}
-	if version.Version != "1.10.2" {
-		t.Fatalf("version.Version = %q, want 1.10.2", version.Version)
+	if version.Version != "1.10.3" {
+		t.Fatalf("version.Version = %q, want 1.10.3", version.Version)
 	}
 }
 
@@ -300,8 +300,8 @@ func TestTextsReplyPerMessage(t *testing.T) {
 	if strings.Contains(uiHTML, "addActivity('text','Text sent to '") {
 		t.Fatal("activity log must not record recipient")
 	}
-	if version.Version != "1.10.2" {
-		t.Fatalf("version.Version = %q, want 1.10.2", version.Version)
+	if version.Version != "1.10.3" {
+		t.Fatalf("version.Version = %q, want 1.10.3", version.Version)
 	}
 }
 
@@ -326,8 +326,8 @@ func TestAlertLightboxPrevNext(t *testing.T) {
 			t.Fatalf("uiHTML missing %q", want)
 		}
 	}
-	if version.Version != "1.10.2" {
-		t.Fatalf("version.Version = %q, want 1.10.2", version.Version)
+	if version.Version != "1.10.3" {
+		t.Fatalf("version.Version = %q, want 1.10.3", version.Version)
 	}
 }
 
@@ -362,8 +362,8 @@ func TestSensitivitySegmentedControlsV187(t *testing.T) {
 			t.Fatalf("uiHTML missing %q", want)
 		}
 	}
-	if version.Version != "1.10.2" {
-		t.Fatalf("version.Version = %q, want 1.10.2", version.Version)
+	if version.Version != "1.10.3" {
+		t.Fatalf("version.Version = %q, want 1.10.3", version.Version)
 	}
 	// Segmented rows live inside the camera cards, before the
 	// Recent alerts strips.
