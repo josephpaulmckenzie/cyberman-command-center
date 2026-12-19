@@ -114,6 +114,7 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	// Request body caps by route; content types the v5 pages use.
 	var body io.Reader
+	var uploadBody *cappedReader
 	timeout := 15 * time.Second
 	if r.Method == http.MethodPost {
 		capBytes := int64(serverProxySmall)
@@ -148,17 +149,35 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			defer release()
+			// Stream the multipart body upstream; never buffer a
+			// second full copy. Declared-oversized is rejected
+			// before any upstream contact; unknown-length is
+			// aborted by cappedReader one byte past the cap.
+			if r.ContentLength > capBytes {
+				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
+					"ok": false, "error": "request body too large"})
+				return
+			}
+			uploadBody = newCappedReader(r.Body, capBytes)
+			body = uploadBody
+		} else {
+			data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, capBytes))
+			if err != nil {
+				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
+					"ok": false, "error": "request body too large"})
+				return
+			}
+			body = bytes.NewReader(data)
 		}
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, capBytes))
-		if err != nil {
-			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
-				"ok": false, "error": "request body too large"})
-			return
-		}
-		body = bytes.NewReader(data)
 	}
 	capBytes := int64(serverHTMLCap)
-	if strings.HasPrefix(target, "/files/") && target != "/files/" {
+	if target == "/files/upload" {
+		// Response is a small HTML/JSON page; the upload body
+		// already holds the gate reservation above. Treating the
+		// response as another 100 MiB download would double-book
+		// the budget and 503 every proxy upload.
+		timeout = 60 * time.Second
+	} else if strings.HasPrefix(target, "/files/") && target != "/files/" {
 		timeout = 60 * time.Second
 		capBytes = serverFileCap
 	}
@@ -186,6 +205,9 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 	if ct := r.Header.Get("Content-Type"); ct != "" && r.Method == http.MethodPost {
 		req.Header.Set("Content-Type", ct)
 	}
+	if uploadBody != nil && r.ContentLength >= 0 {
+		req.ContentLength = r.ContentLength
+	}
 	req.Header.Set("Accept", "text/html,application/json,*/*")
 	s.addServerAuth(req)
 
@@ -193,6 +215,11 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 		s.settings.Get().ServerTLSFingerprint)
 	resp, err := client.Do(req)
 	if err != nil {
+		if uploadBody != nil && uploadBody.over {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
+				"ok": false, "error": "request body too large"})
+			return
+		}
 		msg := serverOfflineMsg
 		if strings.Contains(err.Error(), "certificate fingerprint mismatch") ||
 			strings.Contains(err.Error(), "server presented no certificate") {
