@@ -29,6 +29,18 @@ import (
 
 const uploadTestDeadline = 10 * time.Second
 
+// multipartFramingLen measures the exact multipart overhead
+// (boundary lines + part headers) for one file part, so tests
+// can declare a Content-Length for a file of a chosen size.
+func multipartFramingLen(boundary, name string) int64 {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.SetBoundary(boundary)
+	_, _ = mw.CreateFormFile("file", name)
+	_ = mw.Close()
+	return int64(buf.Len())
+}
+
 // serveUploadHandler exposes a handler on a real server and
 // signals every handler return, so tests can prove the handler
 // (and therefore its producer goroutine, which it joins) exited.
@@ -112,7 +124,12 @@ func startStalledUpload(t *testing.T, url string) *stalledUpload {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
-	req.ContentLength = -1
+	// Declared length, like browser FormData: the handler derives
+	// the file size from it and streams upstream immediately, so
+	// early-upstream interruption is exercised. (Unknown-length
+	// uploads spool first and never contact upstream mid-stall;
+	// that path has its own cancellation test.)
+	req.ContentLength = multipartFramingLen(mw.Boundary(), "stalled.bin") + (1 << 20)
 	go func() {
 		resp, err := http.DefaultClient.Do(req)
 		su.result <- uploadClientResult{resp, err}
