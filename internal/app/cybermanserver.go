@@ -269,6 +269,14 @@ func (s *server) handleServerUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	rc := http.NewResponseController(w)
 	_ = rc.EnableFullDuplex()
+	// Never reuse this connection: several paths return with the
+	// incoming body unread or its read deadline expired, and
+	// net/http connection reuse after that (full-duplex +
+	// expired deadline) can panic with "invalid concurrent
+	// Body.Read call" while peeking for the next request —
+	// reproduced by TestUploadMalformedMultipartRejected.
+	// Uploads are infrequent; closing is the safe tradeoff.
+	w.Header().Set("Connection", "close")
 	interruptIncoming := func() { _ = rc.SetReadDeadline(time.Now()) }
 	// Client cancellation must interrupt an incoming read even
 	// before the upstream exchange starts (e.g. while searching

@@ -6,6 +6,9 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"cyberman-command-center/internal/config"
+	"encoding/hex"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -82,10 +85,11 @@ func TestDirectDownloadOversizedChunkedFileCap(t *testing.T) {
 }
 
 func TestStreamingUploadPreservesAndCaps(t *testing.T) {
-	var gotName atomic.Value
+	var gotName, gotAuth, gotHash atomic.Value
 	var gotSize atomic.Int64
 	mux := http.NewServeMux()
 	mux.HandleFunc("/files/upload", func(w http.ResponseWriter, r *http.Request) {
+		gotAuth.Store(r.Header.Get("Authorization"))
 		f, h, err := r.FormFile("file")
 		if err != nil {
 			// Oversized stream aborts mid-body; FormFile may fail.
@@ -93,19 +97,28 @@ func TestStreamingUploadPreservesAndCaps(t *testing.T) {
 			return
 		}
 		defer f.Close()
-		n, _ := io.Copy(io.Discard, f)
+		sum := sha256.New()
+		n, _ := io.Copy(sum, f)
+		gotHash.Store(hex.EncodeToString(sum.Sum(nil)))
 		gotName.Store(h.Filename)
 		gotSize.Store(n)
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
 	s := downloadTestServer(t, mux)
+	_ = s.settings.Update(config.Settings{ServerToken: "upload-test-token"})
 
-	// Small upload: filename + contents preserved.
+	// Small upload: filename + contents preserved byte-for-byte
+	// (SHA-256 of the streamed zero fixture) and the exact
+	// server-side Authorization value is attached.
 	rec := httptest.NewRecorder()
 	s.handleServerUpload(rec, streamingUploadRequest(context.Background(), "/up", "hello.txt", 12345))
+	wantSum := sha256.Sum256(make([]byte, 12345))
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"ok":true`) ||
-		gotName.Load() != "hello.txt" || gotSize.Load() != 12345 {
-		t.Fatalf("small upload: %d %q name=%v size=%d", rec.Code, rec.Body.String(), gotName.Load(), gotSize.Load())
+		gotName.Load() != "hello.txt" || gotSize.Load() != 12345 ||
+		gotAuth.Load() != "Bearer upload-test-token" ||
+		gotHash.Load() != hex.EncodeToString(wantSum[:]) {
+		t.Fatalf("small upload: %d %q name=%v size=%d auth=%v hash=%v",
+			rec.Code, rec.Body.String(), gotName.Load(), gotSize.Load(), gotAuth.Load(), gotHash.Load())
 	}
 	// Exactly at cap: accepted, streamed.
 	rec = httptest.NewRecorder()
@@ -187,12 +200,14 @@ func TestProxyUploadStreaming(t *testing.T) {
 		_, _ = w.Write([]byte("<html>uploaded</html>"))
 	})
 	s := downloadTestServer(t, mux)
+	_ = s.settings.Update(config.Settings{ServerToken: "upload-test-token"})
 
-	// Valid multipart upload streams through, auth attached.
+	// Valid multipart upload streams through, exact auth attached.
 	rec := httptest.NewRecorder()
 	s.handleServerProxy(rec, streamingUploadRequest(context.Background(), "/files/upload", "p.bin", 54321))
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "uploaded") || gotSize.Load() <= 54321 {
-		t.Fatalf("proxy upload: %d %q size=%d", rec.Code, rec.Body.String(), gotSize.Load())
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "uploaded") || gotSize.Load() <= 54321 ||
+		gotAuth.Load() != "Bearer upload-test-token" {
+		t.Fatalf("proxy upload: %d %q size=%d auth=%v", rec.Code, rec.Body.String(), gotSize.Load(), gotAuth.Load())
 	}
 	// Declared-oversized: rejected before upstream.
 	req := streamingUploadRequest(context.Background(), "/files/upload", "p.bin", 10)

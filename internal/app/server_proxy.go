@@ -123,6 +123,10 @@ func (s *server) handleServerProxy(w http.ResponseWriter, r *http.Request) {
 	interruptIncoming := func() { _ = rc.SetReadDeadline(time.Now()) }
 	if target == "/files/upload" {
 		_ = rc.EnableFullDuplex()
+		// Same non-reusable-connection rule as handleServerUpload:
+		// early/interrupted uploads leave the body unread with an
+		// expired read deadline; reuse can panic in net/http.
+		w.Header().Set("Connection", "close")
 	}
 	// Request body caps by route; content types the v5 pages use.
 	var body io.Reader
